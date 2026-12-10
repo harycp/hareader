@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Cloud,
+  FilePlus2,
   Highlighter,
   Moon,
   Palette,
@@ -21,18 +22,28 @@ interface CommandItem {
 }
 
 export function CommandPalette() {
-  const {
-    commandPaletteOpen,
-    setCommandPaletteOpen,
-    setActiveNav,
-    setTheme,
-    toggleSidebar,
-  } = useHareadStore();
+  const commandPaletteOpen = useHareadStore((s) => s.commandPaletteOpen);
+  const books = useHareadStore((s) => s.books);
+  const setCommandPaletteOpen = useHareadStore((s) => s.setCommandPaletteOpen);
+  const setActiveNav = useHareadStore((s) => s.setActiveNav);
+  const setTheme = useHareadStore((s) => s.setTheme);
+  const toggleSidebar = useHareadStore((s) => s.toggleSidebar);
+  const importViaDialog = useHareadStore((s) => s.importViaDialog);
+  const openBookInTab = useHareadStore((s) => s.openBookInTab);
+
   const [filter, setFilter] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
 
-  const commands = useMemo<CommandItem[]>(
-    () => [
+  const commands = useMemo<CommandItem[]>(() => {
+    const base: CommandItem[] = [
+      {
+        id: "import-books",
+        label: "Import Buku ke LocalVault (EPUB, PDF, CBZ, TXT, MD, HTML, FB2)",
+        category: "Pustaka",
+        shortcut: "Ctrl+O",
+        icon: <FilePlus2 className="h-3.5 w-3.5" />,
+        run: () => void importViaDialog(),
+      },
       {
         id: "nav-books",
         label: "Buka Pustaka (All Books)",
@@ -93,9 +104,25 @@ export function CommandPalette() {
         icon: <BookOpen className="h-3.5 w-3.5" />,
         run: () => toggleSidebar(),
       },
-    ],
-    [setActiveNav, setTheme, toggleSidebar],
-  );
+    ];
+
+    const bookCommands: CommandItem[] = books.slice(0, 30).map((b) => ({
+      id: `open-book-${b.id}`,
+      label: `Baca: ${b.title}${b.author ? ` — ${b.author}` : ""}`,
+      category: b.format.toUpperCase(),
+      icon: <BookOpen className="h-3.5 w-3.5" />,
+      run: () => void openBookInTab(b.id),
+    }));
+
+    return [...base, ...bookCommands];
+  }, [
+    books,
+    importViaDialog,
+    openBookInTab,
+    setActiveNav,
+    setTheme,
+    toggleSidebar,
+  ]);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -123,6 +150,11 @@ export function CommandPalette() {
         toggleSidebar();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        void importViaDialog();
+        return;
+      }
       if (!commandPaletteOpen) return;
 
       if (e.key === "Escape") {
@@ -147,6 +179,7 @@ export function CommandPalette() {
   }, [
     commandPaletteOpen,
     filtered,
+    importViaDialog,
     selectedIdx,
     setCommandPaletteOpen,
     toggleSidebar,
@@ -180,7 +213,7 @@ export function CommandPalette() {
             autoFocus
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Ketik perintah, tema, atau navigasi cepat..."
+            placeholder="Ketik perintah, judul buku, atau tema..."
             className="w-full bg-transparent text-[13px] outline-none"
             style={{ color: "var(--hr-text)" }}
           />
@@ -201,7 +234,7 @@ export function CommandPalette() {
               className="px-3 py-6 text-center text-xs"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Tidak ada perintah yang cocok.
+              Tidak ada perintah atau buku yang cocok.
             </div>
           ) : (
             filtered.map((item, idx) => {
@@ -209,6 +242,7 @@ export function CommandPalette() {
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onMouseEnter={() => setSelectedIdx(idx)}
                   onClick={() => {
                     item.run();
@@ -223,13 +257,16 @@ export function CommandPalette() {
                     color: active ? "var(--hr-accent)" : "var(--hr-text)",
                   }}
                 >
-                  <span className="flex items-center gap-2">
-                    <span style={{ color: "var(--hr-text-muted)" }}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="shrink-0"
+                      style={{ color: "var(--hr-text-muted)" }}
+                    >
                       {item.icon}
                     </span>
-                    <span>{item.label}</span>
+                    <span className="truncate">{item.label}</span>
                   </span>
-                  <span className="flex items-center gap-2">
+                  <span className="flex shrink-0 items-center gap-2">
                     <span
                       className="text-[11px]"
                       style={{ color: "var(--hr-text-faint)" }}

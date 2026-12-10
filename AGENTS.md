@@ -72,7 +72,7 @@ haread/
 │   ├── haread-services/            # Client-side HareadApiClient (ApiEnvelope) & BYO AI OpenAI-compatible presets
 │   └── haread-server/              # Clean Architecture Axum Gateway API (bin: api)
 ├── apps/
-│   ├── desktop/                    # Tauri v2 host (IPC commands, haread:// protocol, capabilities, icons)
+│   ├── desktop/                    # Tauri v2 host (IPC commands, BookSessionPool, haread:// protocol, capabilities)
 │   └── ui/                         # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
 └── docs/
     └── INFRASTRUCTURE_SETUP.md     # Free-tier deployment & credentials setup guide
@@ -163,17 +163,18 @@ Every supported format implements `BookDocument: Send + Sync`:
 
 - **Format Detection** (`detector.rs`): Always inspect file magic bytes first (`%PDF-`, `AT&TFORM`, `ITSF`, `0xDE9A9B89`, `{\rtf`, `Rar!`, `7z`, `BOOKMOBI`/`TEXtREAd`), then fall back to extension for ZIP-container formats (`epub`, `cbz`, `docx`, `xps`, `ofd`, `pptx`, `hdz`) and text formats (`txt`, `md`, `html`, `fb2`).
 - **Two Rendering Paths**:
-  1. **Reflowable (`LayoutMode::Reflowable`)**: Rust extracts, normalizes, and sanitizes section XHTML/HTML, rewriting relative resource paths to `haread://book/<book_id>/asset/<path>`. The WebView lays out content via CSS multi-column (`single`, `double`), vertical scroll (`scroll`), `direction: rtl`, or `writing-mode: vertical-rl`.
-  2. **Fixed-Layout (`LayoutMode::Fixed`)**: PDF, Comic archives (`cbz`/`cbr`/`cbt`/`cb7`), DjVu, XPS, OFD, PPTX, and pre-paginated EPUB/MOBI/UMD render on-demand page bitmaps/SVGs + normalized text bounding boxes streamed over `haread://book/<book_id>/page/<index>`.
+  1. **Reflowable (`LayoutMode::Reflowable`)**: Rust extracts, normalizes, and sanitizes section XHTML/HTML (`ammonia`), rewriting relative resource paths to `<protocol_origin>/book/<book_id>/asset/<path>`. The WebView lays out content via CSS multi-column (`single`, `double`), vertical scroll (`scroll`), `direction: rtl`, or `writing-mode: vertical-rl`.
+  2. **Fixed-Layout (`LayoutMode::Fixed`)**: Comic archives (`cbz`/`cbt`) stream individual image pages via `/book/<book_id>/page/<index>`; PDF streams raw binary via `/book/<book_id>/raw` for high-DPI vector canvas rendering while Rust handles metadata, page count, and text extraction (`lopdf`).
 
-### 5.2 Custom Protocol `haread://` (`apps/desktop/src/lib.rs`)
+### 5.2 Custom Protocol `haread://` (`apps/desktop/src/protocol.rs` & `session.rs`)
 
-- Replaces full-file `ArrayBuffer` loads and browser `Blob URL` churn with zero-copy streaming directly from open archive/file handles in Rust.
-- Planned route namespace:
-  - `haread://book/<book_id>/section/<index>` — Normalized HTML payload for reflowable chapter
-  - `haread://book/<book_id>/asset/<relative_path>` — Streaming images, fonts, stylesheets
-  - `haread://book/<book_id>/page/<index>?scale=<f32>` — Fixed-layout rendered page
-  - `haread://cover/<book_id>` — Local cached WebP cover thumbnail
+- Replaces full-file `ArrayBuffer` loads and browser `Blob URL` churn with zero-copy streaming directly from open `BookSessionPool` handles in Rust (`http://haread.localhost/...` on Windows WebView2, `haread://localhost/...` on macOS/Linux).
+- Active route namespace:
+  - `/book/<book_id>/section/<index>` — Normalized, sanitized HTML payload for reflowable chapter
+  - `/book/<book_id>/asset/<relative_path>` — Streaming images, fonts, stylesheets
+  - `/book/<book_id>/page/<index>?scale=<f32>` — Fixed-layout rendered page image
+  - `/book/<book_id>/raw` — Zero-copy raw PDF stream
+  - `/cover/<book_id>` — Local cached cover thumbnail
 
 ### 5.3 Highlighting & Anti-Drift Text Offset Invariant
 

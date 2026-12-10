@@ -1,11 +1,16 @@
+//! Thread-safe unified local SQLite WAL + FTS5 storage engine and `LocalVault` filesystem manager.
+
 pub mod migrations;
 pub mod vault;
 
+use std::{path::Path, sync::Mutex};
+
 use chrono::{DateTime, Utc};
-use haread_models::{Book, BookFormat, HareadError, HareadResult, LayoutMode, Shelf, UserSettings};
+use haread_models::{
+    Book, BookFormat, HareadError, HareadResult, LayoutMode, ReadingProgress, Shelf, UserSettings,
+};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::path::Path;
-use std::sync::Mutex;
+use uuid::Uuid;
 
 pub use vault::LocalVault;
 
@@ -27,6 +32,7 @@ impl StorageEngine {
         })
     }
 
+    #[must_use]
     pub fn vault(&self) -> &LocalVault {
         &self.vault
     }
@@ -110,23 +116,30 @@ impl StorageEngine {
         )
         .map_err(|e| HareadError::StorageError(e.to_string()))?;
 
-        conn.execute("DELETE FROM books_fts WHERE book_id = ?1", params![book.id])
-            .map_err(|e| HareadError::StorageError(e.to_string()))?;
-        if book.deleted_at.is_none() {
-            conn.execute(
-                "INSERT INTO books_fts (book_id, title, author, description, publisher, isbn) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    book.id,
-                    book.title,
-                    book.author,
-                    book.description.as_deref().unwrap_or(""),
-                    book.publisher.as_deref().unwrap_or(""),
-                    book.isbn.as_deref().unwrap_or(""),
-                ],
-            )
-            .map_err(|e| HareadError::StorageError(e.to_string()))?;
-        }
+        refresh_book_fts(&conn, book)?;
         Ok(())
+    }
+
+    pub fn get_book(&self, book_id: &str) -> HareadResult<Option<Book>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT * FROM books WHERE id = ?1",
+            params![book_id],
+            map_book_row,
+        )
+        .optional()
+        .map_err(|e| HareadError::StorageError(e.to_string()))
+    }
+
+    pub fn find_book_by_md5(&self, md5: &str) -> HareadResult<Option<Book>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT * FROM books WHERE md5 = ?1 AND deleted_at IS NULL LIMIT 1",
+            params![md5],
+            map_book_row,
+        )
+        .optional()
+        .map_err(|e| HareadError::StorageError(e.to_string()))
     }
 
     pub fn list_books(&self, include_deleted: bool) -> HareadResult<Vec<Book>> {
@@ -148,6 +161,92 @@ impl StorageEngine {
             out.push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
         }
         Ok(out)
+    }
+
+    pub fn list_deleted_books(&self) -> HareadResult<Vec<Book>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT * FROM books WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], map_book_row)
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_book_flags(
+        &self,
+        book_id: &str,
+        is_favorite: Option<bool>,
+        is_pinned: Option<bool>,
+    ) -> HareadResult<Book> {
+        let mut book = self
+            .get_book(book_id)?
+            .ok_or_else(|| HareadError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
+        if let Some(fav) = is_favorite {
+            book.is_favorite = fav;
+        }
+        if let Some(pin) = is_pinned {
+            book.is_pinned = pin;
+        }
+        book.updated_at = Utc::now();
+        self.upsert_book(&book)?;
+        Ok(book)
+    }
+
+    pub fn touch_book_opened(&self, book_id: &str) -> HareadResult<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE books SET last_opened_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![now, book_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn soft_delete_book(&self, book_id: &str) -> HareadResult<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE books SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![now, book_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        conn.execute("DELETE FROM books_fts WHERE book_id = ?1", params![book_id])
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn restore_book(&self, book_id: &str) -> HareadResult<()> {
+        let mut book = self
+            .get_book(book_id)?
+            .ok_or_else(|| HareadError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
+        book.deleted_at = None;
+        book.updated_at = Utc::now();
+        self.upsert_book(&book)?;
+        Ok(())
+    }
+
+    pub fn purge_book(&self, book_id: &str) -> HareadResult<()> {
+        let existing = self.get_book(book_id)?;
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM books_fts WHERE book_id = ?1", params![book_id])
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        conn.execute("DELETE FROM books WHERE id = ?1", params![book_id])
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        drop(conn);
+
+        if let Some(book) = existing {
+            self.vault
+                .remove_book_files(&book.id, book.local_path.as_deref())?;
+        }
+        Ok(())
     }
 
     pub fn search_books_fts(&self, query: &str) -> HareadResult<Vec<Book>> {
@@ -211,6 +310,165 @@ impl StorageEngine {
         Ok(shelves)
     }
 
+    pub fn create_shelf(&self, name: &str) -> HareadResult<Shelf> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(HareadError::StorageError(
+                "Nama rak tidak boleh kosong".to_string(),
+            ));
+        }
+        let now = Utc::now();
+        let shelf = Shelf {
+            id: Uuid::now_v7().to_string(),
+            user_id: None,
+            name: trimmed.to_string(),
+            sort_order: 0,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+        };
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO shelves (id, user_id, name, sort_order, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+            params![
+                shelf.id,
+                shelf.user_id,
+                shelf.name,
+                shelf.sort_order,
+                shelf.created_at.to_rfc3339(),
+                shelf.updated_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(shelf)
+    }
+
+    pub fn delete_shelf(&self, shelf_id: &str) -> HareadResult<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE shelves SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![now, shelf_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        conn.execute(
+            "DELETE FROM shelf_books WHERE shelf_id = ?1",
+            params![shelf_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn assign_book_to_shelf(&self, shelf_id: &str, book_id: &str) -> HareadResult<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO shelf_books (shelf_id, book_id, book_order, updated_at) VALUES (?1, ?2, 0, ?3) ON CONFLICT(shelf_id, book_id) DO UPDATE SET updated_at = excluded.updated_at",
+            params![shelf_id, book_id, now],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn remove_book_from_shelf(&self, shelf_id: &str, book_id: &str) -> HareadResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "DELETE FROM shelf_books WHERE shelf_id = ?1 AND book_id = ?2",
+            params![shelf_id, book_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn list_shelf_books(&self, shelf_id: &str) -> HareadResult<Vec<Book>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT b.* FROM books b
+                INNER JOIN shelf_books sb ON sb.book_id = b.id
+                WHERE sb.shelf_id = ?1 AND b.deleted_at IS NULL
+                ORDER BY sb.book_order ASC, b.updated_at DESC
+                "#,
+            )
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![shelf_id], map_book_row)
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_reading_progress(&self, book_id: &str) -> HareadResult<Option<ReadingProgress>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT * FROM reading_progress WHERE book_id = ?1",
+            params![book_id],
+            map_progress_row,
+        )
+        .optional()
+        .map_err(|e| HareadError::StorageError(e.to_string()))
+    }
+
+    pub fn list_all_progress(&self) -> HareadResult<Vec<ReadingProgress>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT * FROM reading_progress")
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], map_progress_row)
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn save_reading_progress(&self, progress: &ReadingProgress) -> HareadResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            r#"
+            INSERT INTO reading_progress (
+                book_id, user_id, cfi, xpath, chapter_index, chapter_href,
+                chapter_title, percentage, page, snippet_text, device_id, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            ON CONFLICT(book_id) DO UPDATE SET
+                cfi = excluded.cfi,
+                xpath = excluded.xpath,
+                chapter_index = excluded.chapter_index,
+                chapter_href = excluded.chapter_href,
+                chapter_title = excluded.chapter_title,
+                percentage = excluded.percentage,
+                page = excluded.page,
+                snippet_text = excluded.snippet_text,
+                device_id = excluded.device_id,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                progress.book_id,
+                progress.user_id,
+                progress.cfi,
+                progress.xpath,
+                progress.chapter_index,
+                progress.chapter_href,
+                progress.chapter_title,
+                progress.percentage,
+                progress.page,
+                progress.snippet_text,
+                progress.device_id,
+                progress.updated_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn get_settings(&self) -> HareadResult<UserSettings> {
         let conn = self.lock_conn()?;
         let raw: Option<String> = conn
@@ -244,6 +502,26 @@ impl StorageEngine {
         .map_err(|e| HareadError::StorageError(e.to_string()))?;
         Ok(())
     }
+}
+
+fn refresh_book_fts(conn: &Connection, book: &Book) -> HareadResult<()> {
+    conn.execute("DELETE FROM books_fts WHERE book_id = ?1", params![book.id])
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    if book.deleted_at.is_none() {
+        conn.execute(
+            "INSERT INTO books_fts (book_id, title, author, description, publisher, isbn) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                book.id,
+                book.title,
+                book.author,
+                book.description.as_deref().unwrap_or(""),
+                book.publisher.as_deref().unwrap_or(""),
+                book.isbn.as_deref().unwrap_or(""),
+            ],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    }
+    Ok(())
 }
 
 fn parse_dt(raw: String) -> DateTime<Utc> {
@@ -298,10 +576,29 @@ fn map_book_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
     })
 }
 
+fn map_progress_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReadingProgress> {
+    let updated_at_str: String = row.get("updated_at")?;
+    Ok(ReadingProgress {
+        book_id: row.get("book_id")?,
+        user_id: row.get("user_id")?,
+        cfi: row.get("cfi")?,
+        xpath: row.get("xpath")?,
+        chapter_index: row.get("chapter_index")?,
+        chapter_href: row.get("chapter_href")?,
+        chapter_title: row.get("chapter_title")?,
+        percentage: row.get("percentage")?,
+        page: row.get("page")?,
+        snippet_text: row.get("snippet_text")?,
+        device_id: row.get("device_id")?,
+        updated_at: parse_dt(updated_at_str),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
     use tempfile::tempdir;
+
+    use super::*;
 
     #[test]
     fn migrates_and_performs_fts5_book_search() {
@@ -343,5 +640,46 @@ mod tests {
 
         let loaded = storage.get_settings().unwrap();
         assert_eq!(loaded.typography.font_size_px, 21.0);
+    }
+
+    #[test]
+    fn manages_shelves_soft_delete_restore_and_reading_progress() {
+        let dir = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
+
+        let book = Book::new("Dune", "Frank Herbert", "md5-dune", BookFormat::Epub);
+        storage.upsert_book(&book).unwrap();
+
+        let shelf = storage.create_shelf("Sci-Fi Classics").unwrap();
+        storage.assign_book_to_shelf(&shelf.id, &book.id).unwrap();
+        let shelf_books = storage.list_shelf_books(&shelf.id).unwrap();
+        assert_eq!(shelf_books.len(), 1);
+        assert_eq!(shelf_books[0].id, book.id);
+
+        let progress = ReadingProgress {
+            book_id: book.id.clone(),
+            user_id: None,
+            cfi: None,
+            xpath: None,
+            chapter_index: 3,
+            chapter_href: Some("text/ch3.xhtml".to_string()),
+            chapter_title: Some("Chapter 3".to_string()),
+            percentage: 42.5,
+            page: 3,
+            snippet_text: Some("The spice must flow".to_string()),
+            device_id: Some("desktop".to_string()),
+            updated_at: Utc::now(),
+        };
+        storage.save_reading_progress(&progress).unwrap();
+        let loaded_prog = storage.get_reading_progress(&book.id).unwrap().unwrap();
+        assert_eq!(loaded_prog.chapter_index, 3);
+        assert!((loaded_prog.percentage - 42.5).abs() < 0.01);
+
+        storage.soft_delete_book(&book.id).unwrap();
+        assert!(storage.list_books(false).unwrap().is_empty());
+        assert_eq!(storage.list_deleted_books().unwrap().len(), 1);
+
+        storage.restore_book(&book.id).unwrap();
+        assert_eq!(storage.list_books(false).unwrap().len(), 1);
     }
 }

@@ -17,6 +17,7 @@ license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
 haread-models = { path = "crates/haread-models" }
+haread-formats = { path = "crates/haread-formats" }
 haread-storage = { path = "crates/haread-storage" }
 haread-services = { path = "crates/haread-services" }
 

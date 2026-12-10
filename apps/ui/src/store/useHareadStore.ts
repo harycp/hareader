@@ -4,12 +4,35 @@ import {
   type AppInfo,
   type AppTheme,
   type Book,
+  DEFAULT_USER_SETTINGS,
+  type OpenedBookSession,
+  type ReaderTypography,
+  type ReadingProgress,
   type Shelf,
+  type UserSettings,
+  assignBookToShelf,
+  closeBook,
+  createShelf,
+  deleteBook,
+  deleteShelf,
   getAppInfo,
+  getSettings,
+  importBookPaths,
+  listAllProgress,
   listBooks,
+  listDeletedBooks,
   listFreeAiPresets,
+  listShelfBooks,
   listShelves,
+  openBook,
+  pickAndImportBooks,
+  removeBookFromShelf,
+  restoreBook,
+  saveReadingProgress,
+  saveSettings,
   searchBooks,
+  toggleBookFavorite,
+  toggleBookPinned,
 } from "../lib/tauri";
 
 export type NavSection =
@@ -22,47 +45,117 @@ export type NavSection =
   | "settings"
   | "trash";
 
+export interface OpenBookTab {
+  bookId: string;
+  session: OpenedBookSession;
+  currentSection: number;
+}
+
 interface HareadState {
   theme: AppTheme;
+  settings: UserSettings;
   activeNav: NavSection;
+  activeShelfId: string | null;
   sidebarOpen: boolean;
   viewMode: "grid" | "list";
   commandPaletteOpen: boolean;
   searchQuery: string;
   appInfo: AppInfo | null;
   books: Book[];
+  deletedBooks: Book[];
+  shelfBooks: Book[];
   shelves: Shelf[];
+  progressByBookId: Record<string, ReadingProgress>;
   aiPresets: AiProviderPreset[];
+  openTabs: OpenBookTab[];
+  activeTabId: string; // "library" or bookId
   loading: boolean;
+  importing: boolean;
+  statusMessage: string | null;
 
   setTheme: (theme: AppTheme) => void;
   cycleTheme: () => void;
+  updateTypography: (patch: Partial<ReaderTypography>) => void;
   setActiveNav: (nav: NavSection) => void;
+  selectShelf: (shelfId: string | null) => Promise<void>;
   toggleSidebar: () => void;
   setViewMode: (mode: "grid" | "list") => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSearchQuery: (q: string) => Promise<void>;
+  setActiveTab: (tabId: string) => void;
+  setStatusMessage: (msg: string | null) => void;
+
   bootstrap: () => Promise<void>;
+  refreshLibrary: () => Promise<void>;
+  importViaDialog: () => Promise<void>;
+  importPaths: (paths: string[]) => Promise<void>;
+  openBookInTab: (bookId: string) => Promise<void>;
+  closeBookTab: (bookId: string) => Promise<void>;
+  setTabSection: (bookId: string, sectionIndex: number) => void;
+  persistProgress: (progress: ReadingProgress) => Promise<void>;
+
+  toggleFavorite: (book: Book) => Promise<void>;
+  togglePinned: (book: Book) => Promise<void>;
+  moveToTrash: (bookId: string) => Promise<void>;
+  restoreFromTrash: (bookId: string) => Promise<void>;
+  deletePermanently: (bookId: string) => Promise<void>;
+
+  addShelf: (name: string) => Promise<void>;
+  removeShelf: (shelfId: string) => Promise<void>;
+  addBookToShelf: (shelfId: string, bookId: string) => Promise<void>;
+  removeBookFromActiveShelf: (bookId: string) => Promise<void>;
 }
 
 const THEME_ORDER: AppTheme[] = ["obsidian_dark", "paper_light", "warm_sepia"];
 
+function normalizeTheme(raw: string): AppTheme {
+  if (raw === "paper_light" || raw === "warm_sepia") return raw;
+  return "obsidian_dark";
+}
+
+function indexProgress(
+  items: ReadingProgress[],
+): Record<string, ReadingProgress> {
+  const map: Record<string, ReadingProgress> = {};
+  for (const item of items) {
+    map[item.book_id] = item;
+  }
+  return map;
+}
+
 export const useHareadStore = create<HareadState>((set, get) => ({
   theme: "obsidian_dark",
+  settings: DEFAULT_USER_SETTINGS,
   activeNav: "all",
+  activeShelfId: null,
   sidebarOpen: true,
   viewMode: "grid",
   commandPaletteOpen: false,
   searchQuery: "",
   appInfo: null,
   books: [],
+  deletedBooks: [],
+  shelfBooks: [],
   shelves: [],
+  progressByBookId: {},
   aiPresets: [],
+  openTabs: [],
+  activeTabId: "library",
   loading: false,
+  importing: false,
+  statusMessage: null,
+
+  setStatusMessage: (statusMessage) => set({ statusMessage }),
 
   setTheme: (theme) => {
     document.documentElement.setAttribute("data-theme", theme);
-    set({ theme });
+    const nextSettings: UserSettings = {
+      ...get().settings,
+      theme,
+      updated_at: new Date().toISOString(),
+    };
+    set({ theme, settings: nextSettings });
+    void saveSettings(nextSettings);
   },
 
   cycleTheme: () => {
@@ -71,13 +164,45 @@ export const useHareadStore = create<HareadState>((set, get) => ({
     get().setTheme(next);
   },
 
-  setActiveNav: (activeNav) => set({ activeNav }),
+  updateTypography: (patch) => {
+    const cur = get().settings;
+    const nextSettings: UserSettings = {
+      ...cur,
+      typography: { ...cur.typography, ...patch },
+      updated_at: new Date().toISOString(),
+    };
+    set({ settings: nextSettings });
+    void saveSettings(nextSettings);
+  },
+
+  setActiveNav: (activeNav) => {
+    set({ activeNav, activeShelfId: null, activeTabId: "library" });
+    if (activeNav === "trash") {
+      void listDeletedBooks().then((deletedBooks) => set({ deletedBooks }));
+    }
+  },
+
+  selectShelf: async (shelfId) => {
+    if (!shelfId) {
+      set({ activeShelfId: null, shelfBooks: [] });
+      return;
+    }
+    const shelfBooks = await listShelfBooks(shelfId);
+    set({
+      activeShelfId: shelfId,
+      shelfBooks,
+      activeNav: "all",
+      activeTabId: "library",
+    });
+  },
+
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   setViewMode: (viewMode) => set({ viewMode }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setActiveTab: (activeTabId) => set({ activeTabId }),
 
   setSearchQuery: async (q) => {
-    set({ searchQuery: q });
+    set({ searchQuery: q, activeShelfId: null });
     const results = q.trim() ? await searchBooks(q) : await listBooks(false);
     set({ books: results });
   },
@@ -85,16 +210,220 @@ export const useHareadStore = create<HareadState>((set, get) => ({
   bootstrap: async () => {
     set({ loading: true });
     try {
-      const [appInfo, books, shelves, aiPresets] = await Promise.all([
+      const [
+        appInfo,
+        books,
+        deletedBooks,
+        shelves,
+        progressList,
+        loadedSettings,
+        aiPresets,
+      ] = await Promise.all([
         getAppInfo(),
         listBooks(false),
+        listDeletedBooks(),
         listShelves(),
+        listAllProgress(),
+        getSettings(),
         listFreeAiPresets(),
       ]);
-      document.documentElement.setAttribute("data-theme", get().theme);
-      set({ appInfo, books, shelves, aiPresets, loading: false });
+      const theme = normalizeTheme(loadedSettings.theme);
+      document.documentElement.setAttribute("data-theme", theme);
+      set({
+        appInfo,
+        books,
+        deletedBooks,
+        shelves,
+        progressByBookId: indexProgress(progressList),
+        settings: { ...loadedSettings, theme },
+        theme,
+        aiPresets,
+        loading: false,
+      });
     } catch {
       set({ loading: false });
     }
+  },
+
+  refreshLibrary: async () => {
+    const [books, deletedBooks, shelves, progressList] = await Promise.all([
+      listBooks(false),
+      listDeletedBooks(),
+      listShelves(),
+      listAllProgress(),
+    ]);
+    const activeShelfId = get().activeShelfId;
+    const shelfBooks = activeShelfId ? await listShelfBooks(activeShelfId) : [];
+    set({
+      books,
+      deletedBooks,
+      shelves,
+      shelfBooks,
+      progressByBookId: indexProgress(progressList),
+    });
+  },
+
+  importViaDialog: async () => {
+    set({ importing: true, statusMessage: null });
+    try {
+      const imported = await pickAndImportBooks();
+      if (imported.length > 0) {
+        await get().refreshLibrary();
+        set({
+          statusMessage: `${imported.length} buku berhasil diimpor ke LocalVault.`,
+          activeTabId: "library",
+        });
+      }
+    } catch (err) {
+      set({ statusMessage: `Gagal mengimpor buku: ${String(err)}` });
+    } finally {
+      set({ importing: false });
+    }
+  },
+
+  importPaths: async (paths) => {
+    if (paths.length === 0) return;
+    set({ importing: true, statusMessage: null });
+    try {
+      const imported = await importBookPaths(paths);
+      if (imported.length > 0) {
+        await get().refreshLibrary();
+        set({
+          statusMessage: `${imported.length} buku berhasil diimpor ke LocalVault.`,
+        });
+      }
+    } catch (err) {
+      set({ statusMessage: `Gagal mengimpor buku: ${String(err)}` });
+    } finally {
+      set({ importing: false });
+    }
+  },
+
+  openBookInTab: async (bookId) => {
+    const existing = get().openTabs.find((t) => t.bookId === bookId);
+    if (existing) {
+      set({ activeTabId: bookId });
+      return;
+    }
+    try {
+      const session = await openBook(bookId);
+      const initialSection = Math.max(
+        0,
+        Math.min(
+          session.progress?.chapter_index ?? 0,
+          Math.max(session.sections.length - 1, 0),
+        ),
+      );
+      const nextTab: OpenBookTab = {
+        bookId,
+        session,
+        currentSection: initialSection,
+      };
+      set((s) => ({
+        openTabs: [...s.openTabs, nextTab],
+        activeTabId: bookId,
+        progressByBookId: session.progress
+          ? { ...s.progressByBookId, [bookId]: session.progress }
+          : s.progressByBookId,
+      }));
+      void get().refreshLibrary();
+    } catch (err) {
+      set({ statusMessage: `Gagal membuka buku: ${String(err)}` });
+    }
+  },
+
+  closeBookTab: async (bookId) => {
+    await closeBook(bookId);
+    set((s) => {
+      const remaining = s.openTabs.filter((t) => t.bookId !== bookId);
+      const nextActive =
+        s.activeTabId === bookId
+          ? (remaining[remaining.length - 1]?.bookId ?? "library")
+          : s.activeTabId;
+      return { openTabs: remaining, activeTabId: nextActive };
+    });
+  },
+
+  setTabSection: (bookId, sectionIndex) => {
+    set((s) => ({
+      openTabs: s.openTabs.map((t) =>
+        t.bookId === bookId ? { ...t, currentSection: sectionIndex } : t,
+      ),
+    }));
+  },
+
+  persistProgress: async (progress) => {
+    set((s) => ({
+      progressByBookId: { ...s.progressByBookId, [progress.book_id]: progress },
+    }));
+    await saveReadingProgress(progress);
+  },
+
+  toggleFavorite: async (book) => {
+    const updated = await toggleBookFavorite(book.id, !book.is_favorite);
+    set((s) => ({
+      books: s.books.map((b) => (b.id === updated.id ? updated : b)),
+      shelfBooks: s.shelfBooks.map((b) => (b.id === updated.id ? updated : b)),
+    }));
+  },
+
+  togglePinned: async (book) => {
+    await toggleBookPinned(book.id, !book.is_pinned);
+    await get().refreshLibrary();
+  },
+
+  moveToTrash: async (bookId) => {
+    await get().closeBookTab(bookId);
+    await deleteBook(bookId, false);
+    await get().refreshLibrary();
+    set({ statusMessage: "Buku dipindahkan ke Trash." });
+  },
+
+  restoreFromTrash: async (bookId) => {
+    await restoreBook(bookId);
+    await get().refreshLibrary();
+    set({ statusMessage: "Buku berhasil dipulihkan dari Trash." });
+  },
+
+  deletePermanently: async (bookId) => {
+    await get().closeBookTab(bookId);
+    await deleteBook(bookId, true);
+    await get().refreshLibrary();
+    set({ statusMessage: "Buku dihapus permanen dari LocalVault." });
+  },
+
+  addShelf: async (name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    await createShelf(trimmed);
+    const shelves = await listShelves();
+    set({ shelves });
+  },
+
+  removeShelf: async (shelfId) => {
+    await deleteShelf(shelfId);
+    const shelves = await listShelves();
+    set((s) => ({
+      shelves,
+      activeShelfId: s.activeShelfId === shelfId ? null : s.activeShelfId,
+      shelfBooks: s.activeShelfId === shelfId ? [] : s.shelfBooks,
+    }));
+  },
+
+  addBookToShelf: async (shelfId, bookId) => {
+    await assignBookToShelf(shelfId, bookId);
+    if (get().activeShelfId === shelfId) {
+      const shelfBooks = await listShelfBooks(shelfId);
+      set({ shelfBooks });
+    }
+    set({ statusMessage: "Buku ditambahkan ke rak." });
+  },
+
+  removeBookFromActiveShelf: async (bookId) => {
+    const shelfId = get().activeShelfId;
+    if (!shelfId) return;
+    await removeBookFromShelf(shelfId, bookId);
+    const shelfBooks = await listShelfBooks(shelfId);
+    set({ shelfBooks });
   },
 }));

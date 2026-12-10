@@ -52,11 +52,11 @@ All cloud features are strictly **optional** (offline-first by default) and engi
 
 `haread-formats` implements a unified `BookDocument` trait with magic-byte detection across 25+ document and archive formats, rolled out across three tiers:
 
-| Tier                     | Formats                                                                                                | Engine Strategy                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Tier 1 (Phase 1 MVP)** | `EPUB` (2 & 3, reflow & fixed), `PDF`, `CBZ`, `CBR`, `CBT`, `CB7`, `TXT`, `MD`, `HTML`, `MHTML`, `FB2` | Native Rust ZIP/TAR/RAR/7z streaming, XML/HTML sanitization, `pdfium` rendering & text bbox extraction, `chardetng`/`encoding_rs` |
-| **Tier 2 (Phase 4)**     | `MOBI`, `AZW`, `AZW3` (KF8), `DOCX`, `RTF`, `UMD`, `CHM`, `XPS`, `OXPS`, `DJVU`                        | Native Rust binary & XML parsers                                                                                                  |
-| **Tier 3 (Phase 4+)**    | `DOC`, `OFD`, `PPTX`, `PPT`, `HDZ`, PDF Reflow + Local OCR                                             | Extended parsers & pure-Rust/ONNX offline OCR                                                                                     |
+| Tier                     | Formats                                                                                                | Engine Strategy                                                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **Tier 1 (Phase 1 MVP)** | `EPUB` (2 & 3, reflow & fixed), `PDF`, `CBZ`, `CBT`, `TXT`, `MD`, `HTML`, `MHTML`, `FB2` (`CBR`/`CB7`) | Native Rust ZIP/TAR streaming, `ammonia` HTML sanitization, `lopdf` + vector canvas streaming, `chardetng`/`encoding_rs` detection |
+| **Tier 2 (Phase 4)**     | `MOBI`, `AZW`, `AZW3` (KF8), `DOCX`, `RTF`, `UMD`, `CHM`, `XPS`, `OXPS`, `DJVU`                        | Native Rust binary & XML parsers                                                                                                   |
+| **Tier 3 (Phase 4+)**    | `DOC`, `OFD`, `PPTX`, `PPT`, `HDZ`, PDF Reflow + Local OCR                                             | Extended parsers & pure-Rust/ONNX offline OCR                                                                                      |
 
 ---
 
@@ -103,7 +103,7 @@ flowchart TB
 | `crates/haread-sync`     | Offline-first record-level delta sync engine, conflict resolution (LWW), and `RemoteObjectStore` trait (Cloudflare R2 / WebDAV).                                                         |
 | `crates/haread-services` | Client-side `HareadApiClient` (unwrapping `ApiEnvelope<T>`) and free-tier BYO AI OpenAI-compatible presets.                                                                              |
 | `crates/haread-server`   | Clean Architecture Rust Axum API Gateway (`domain/`, `modules/<feature>/{ports,handler,usecase,repository}`, `pkg/`) with automated boundary tests (`tests/architecture_boundaries.rs`). |
-| `apps/desktop`           | Tauri v2 host registering `haread://` streaming protocol and typed IPC commands.                                                                                                         |
+| `apps/desktop`           | Tauri v2 host registering `haread://` streaming protocol, `BookSessionPool`, and typed IPC commands.                                                                                     |
 | `apps/ui`                | Thin React 19 + TypeScript + Tailwind CSS v4 frontend with Obsidian Dark, Paper Light, and Warm Sepia themes.                                                                            |
 | `database/migrations`    | Standard PostgreSQL SQL migrations for manual auth, sessions, library metadata, annotations, and reading stats.                                                                          |
 
@@ -175,7 +175,7 @@ See [`docs/INFRASTRUCTURE_SETUP.md`](./docs/INFRASTRUCTURE_SETUP.md) for step-by
 ## Roadmap
 
 - [x] **Phase 0 — Workspace & Infrastructure Foundation**: 7-crate Rust workspace (`rustfmt.toml`, `clippy.toml`, `deny.toml`), Tauri v2 host + `haread://` protocol, SQLite WAL + FTS5, PostgreSQL manual-auth schema (`database/`), Clean Architecture `haread-server` (Argon2id+JWT, Gmail SMTP, Hybrid Moka+Upstash cache, Cloudinary SHA-256 signing, `ApiResponse<T>`, `X-Correlation-ID`, automated `architecture_boundaries` tests), and high-precision UI shell with Command Palette (`Ctrl+K`).
-- [ ] **Phase 1 — Core Local Reader MVP**: Book import to `LocalVault`, native Rust Tier 1 parsers (`EPUB`, `PDF`, `CBZ/CBR/CBT/CB7`, `TXT`, `MD`, `HTML`, `FB2`), zero-copy `haread://` streaming, Bookshelf management, and functional Reader view (single/double/scroll, TOC, typography, auto progress).
+- [x] **Phase 1 — Core Local Reader MVP**: Book import to `LocalVault` with MD5/partial-MD5 deduplication & cover extraction, native Rust Tier 1 parsers (`EPUB`, `PDF`, `CBZ/CBT`, `TXT`, `MD`, `HTML/MHTML`, `FB2`), zero-copy `haread://` protocol streaming (`BookSessionPool`), Bookshelf/Shelves/Trash management, and multi-tab Reader workspace (Single/Double/Scroll, RTL/Vertical-RL, TOC tree, Typography inspector, Comic & PDF high-DPI vector canvas viewers, debounced SQLite auto-progress).
 - [ ] **Phase 2 — Annotations, Reading Tools, Export & Stats**: Anti-drift `CSS.highlights` notes/bookmarks, PDF ink canvas, Bionic Reading, Reading Ruler, Speed Reading (RSVP), Paragraph Focus, Text Rules, Statistics dashboard, and multi-format export + `.hdz` packages.
 - [ ] **Phase 3 — Manual Auth, Delta Sync & Free Cloud**: Full `haread-server` auth/OTP PostgreSQL persistence, offline-first delta sync, Cloudinary cover sync, Cloudflare R2 / WebDAV binary sync, Send-to-Kindle, and 30-snapshot auto-backup.
 - [ ] **Phase 4 — Tier 2 & Tier 3 Format Expansion**: `MOBI/AZW3`, `DOCX`, `RTF`, `UMD`, `CHM`, `XPS`, `DJVU`, `DOC`, `OFD`, `PPTX`, and PDF Reflow + Local OCR.

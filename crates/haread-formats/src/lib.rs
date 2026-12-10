@@ -1,4 +1,10 @@
+//! Unified `BookDocument` trait, magic-byte detector, fingerprinting, HTML sanitization,
+//! and native Rust Tier 1 format engines (`EPUB`, `PDF`, `CBZ`, `CBT`, `TXT`, `MD`, `HTML`, `MHTML`, `FB2`).
+
 pub mod detector;
+pub mod engines;
+pub mod hash;
+pub mod sanitize;
 
 use haread_models::{BookFormat, BookMetadata, HareadResult, LayoutMode, SectionInfo, TocNode};
 use serde::{Deserialize, Serialize};
@@ -26,7 +32,7 @@ pub struct RenderedPage {
     pub width: u32,
     pub height: u32,
     pub mime_type: String,
-    /// Raw image/SVG bytes or asset URL served via `haread://`.
+    /// Raw image/SVG bytes served via `haread://`.
     pub image_bytes: Vec<u8>,
 }
 
@@ -45,3 +51,6 @@ pub trait BookDocument: Send + Sync {
 }
 
 pub use detector::detect_format;
+pub use engines::open_book;
+pub use hash::{FileFingerprint, compute_file_fingerprint, md5_bytes_hex};
+pub use sanitize::{guess_image_extension, guess_mime_type, rewrite_html_asset_urls};

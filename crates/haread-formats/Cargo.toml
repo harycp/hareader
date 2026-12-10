@@ -5,5 +5,19 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ammonia = "4"
+base64 = "0.22"
+chardetng = "0.1"
+encoding_rs = "0.8"
 haread-models.workspace = true
+hex = "0.4"
+lopdf = "0.35"
+md-5 = "0.10"
+pulldown-cmark = "0.13"
+quick-xml = "0.37"
 serde.workspace = true
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile.workspace = true
