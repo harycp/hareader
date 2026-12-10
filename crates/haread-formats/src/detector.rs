@@ -1,7 +1,11 @@
-use haread_models::BookFormat;
+//! Magic-byte book format detection with safe extension fallback.
+
 use std::path::Path;
 
+use haread_models::BookFormat;
+
 /// Detects a book format using magic bytes first, falling back to file extension.
+#[must_use]
 pub fn detect_format(header_bytes: &[u8], path: Option<&Path>) -> Option<BookFormat> {
     // PDF: "%PDF-"
     if header_bytes.starts_with(b"%PDF-") {
@@ -42,12 +46,11 @@ pub fn detect_format(header_bytes: &[u8], path: Option<&Path>) -> Option<BookFor
     if header_bytes.len() >= 68 {
         let sig = &header_bytes[60..68];
         if sig == b"BOOKMOBI" || sig == b"TEXtREAd" {
-            if let Some(ext) = path.and_then(|p| p.extension()).and_then(|e| e.to_str()) {
-                if let Some(fmt) = BookFormat::from_extension(ext) {
-                    if matches!(fmt, BookFormat::Azw | BookFormat::Azw3 | BookFormat::Mobi) {
-                        return Some(fmt);
-                    }
-                }
+            if let Some(ext) = path.and_then(|p| p.extension()).and_then(|e| e.to_str())
+                && let Some(fmt) = BookFormat::from_extension(ext)
+                && matches!(fmt, BookFormat::Azw | BookFormat::Azw3 | BookFormat::Mobi)
+            {
+                return Some(fmt);
             }
             return Some(BookFormat::Mobi);
         }

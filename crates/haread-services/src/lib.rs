@@ -211,10 +211,10 @@ async fn unwrap_envelope<T: serde::de::DeserializeOwned>(
     let body = resp.text().await.unwrap_or_default();
 
     if let Ok(envelope) = serde_json::from_str::<ApiEnvelope<T>>(&body) {
-        if envelope.success {
-            if let Some(data) = envelope.data {
-                return Ok(data);
-            }
+        if envelope.success
+            && let Some(data) = envelope.data
+        {
+            return Ok(data);
         }
         return Err(HareadError::ServiceError(format!(
             "{label} failed ({} / {} [cid={}]): {}",

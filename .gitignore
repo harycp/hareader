@@ -17,7 +17,7 @@ apps/desktop/gen/
 .env
 .env.local
 .env.*.local
-supabase/.temp/
+database/.temp/
 
 # Local Databases & Vault
 *.db

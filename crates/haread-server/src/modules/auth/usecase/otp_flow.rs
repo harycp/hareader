@@ -159,11 +159,12 @@ mod tests {
             .expect("hash must be cached");
         assert_eq!(stored_hash.len(), 64);
 
-        let sent = mailer.sent.lock().expect("lock");
-        assert_eq!(sent.len(), OTP_HOURLY_RATE_LIMIT as usize);
-        let last_code = &sent.last().expect("last").1;
-        assert_eq!(sha256_hex(last_code), stored_hash);
-        drop(sent);
+        {
+            let sent = mailer.sent.lock().expect("lock");
+            assert_eq!(sent.len(), OTP_HOURLY_RATE_LIMIT as usize);
+            let last_code = &sent.last().expect("last").1;
+            assert_eq!(sha256_hex(last_code), stored_hash);
+        }
 
         let err = send_otp(
             &cache,
