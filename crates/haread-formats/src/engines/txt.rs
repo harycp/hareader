@@ -113,6 +113,8 @@ impl BookDocument for TxtDocument {
             href: format!("chapter-{index}.html"),
             html: ch.html.clone(),
             base_path: String::new(),
+            stylesheets: Vec::new(),
+            scoped_css: Vec::new(),
         })
     }
 

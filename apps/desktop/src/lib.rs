@@ -1,4 +1,4 @@
-//! Tauri v2 desktop host registering the `haread://` streaming protocol and Phase 1 IPC commands.
+//! Tauri v2 desktop host registering the `haread://` streaming protocol and Phase 1 / 1.5 IPC commands.
 
 mod protocol;
 mod session;
@@ -6,7 +6,7 @@ mod session;
 use std::{path::PathBuf, sync::Arc};
 
 use directories::ProjectDirs;
-use haread_formats::SectionPayload;
+use haread_formats::{BookSearchMatch, SectionPayload};
 use haread_models::{Book, ReadingProgress, Shelf, UserSettings};
 use haread_services::{AiProviderPreset, default_free_ai_presets};
 use haread_storage::StorageEngine;
@@ -16,7 +16,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::session::{
     BookSessionPool, OpenedBookSession, default_protocol_origin, import_book_into_vault,
-    load_rewritten_section, open_book_session,
+    load_rewritten_section, open_book_session, save_book_cover_from_data_url, search_open_book,
 };
 
 pub struct AppState {
@@ -103,8 +103,8 @@ async fn pick_and_import_books(
         .add_filter(
             "E-Books & Comics",
             &[
-                "epub", "pdf", "cbz", "cbt", "txt", "md", "markdown", "html", "htm", "xhtml",
-                "mhtml", "mht", "fb2",
+                "epub", "pdf", "cbz", "cbt", "cb7", "txt", "md", "markdown", "html", "htm",
+                "xhtml", "mhtml", "mht", "fb2",
             ],
         )
         .blocking_pick_files();
@@ -153,6 +153,33 @@ fn get_book_section(
         default_protocol_origin(),
     )
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_in_book(
+    state: State<'_, AppState>,
+    book_id: String,
+    query: String,
+    max_results: Option<usize>,
+) -> Result<Vec<BookSearchMatch>, String> {
+    let storage = Arc::clone(&state.storage);
+    let pool = Arc::clone(&state.pool);
+    let limit = max_results.unwrap_or(80);
+    tauri::async_runtime::spawn_blocking(move || {
+        search_open_book(&storage, &pool, &book_id, &query, limit)
+    })
+    .await
+    .map_err(|e| format!("Task pencarian gagal: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_book_cover(
+    state: State<'_, AppState>,
+    book_id: String,
+    data_url: String,
+) -> Result<String, String> {
+    save_book_cover_from_data_url(&state.storage, &book_id, &data_url).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -349,6 +376,8 @@ pub fn run() {
             open_book,
             close_book,
             get_book_section,
+            search_in_book,
+            save_book_cover,
             toggle_book_favorite,
             toggle_book_pinned,
             delete_book,

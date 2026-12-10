@@ -119,6 +119,8 @@ impl BookDocument for MarkdownDocument {
             href: format!("section-{index}.html"),
             html: html.clone(),
             base_path: String::new(),
+            stylesheets: Vec::new(),
+            scoped_css: Vec::new(),
         })
     }
 

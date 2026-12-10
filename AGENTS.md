@@ -51,7 +51,7 @@ pnpm --dir apps/ui tauri build                          # Build release desktop 
 
 ## 3. Workspace Architecture
 
-`haread` follows a **Rust-First Dual-Layer Architecture**: ~85% of application logic (parsing, archive streaming, PDF rendering, SQLite FTS5 indexing, delta sync, authentication, and networking) resides in platform-agnostic Rust crates shared between Desktop (current focus) and Android (Phase 6 via Tauri v2 Mobile).
+`haread` follows a **Rust-First Dual-Layer Architecture**: ~85% of application logic (parsing, archive streaming, PDF metadata, SQLite FTS5 indexing, in-book search, delta sync, authentication, and networking) resides in platform-agnostic Rust crates shared between Desktop (current focus) and Android (Phase 6 via Tauri v2 Mobile).
 
 ```text
 haread/
@@ -66,13 +66,13 @@ haread/
 │       └── 001_initial_schema.sql  # Standard PostgreSQL schema (Manual Auth + Sync + Cloudinary + R2)
 ├── crates/
 │   ├── haread-models/              # Pure domain structs, BookFormat, CFI/Progress, Auth & Sync DTOs, HareadError
-│   ├── haread-formats/             # Unified BookDocument trait, magic-byte detector, Tier 1–3 format engines
+│   ├── haread-formats/             # Unified BookDocument trait, magic-byte detector, scoped CSS/SVG sanitizer, streaming search, Tier 1–3 engines
 │   ├── haread-storage/             # Single SQLite DB (WAL + FTS5), migrations, LocalVault, thumbnails, snapshots
 │   ├── haread-sync/                # Offline-first DeltaSyncEngine, conflict resolution, RemoteObjectStore (R2/WebDAV)
 │   ├── haread-services/            # Client-side HareadApiClient (ApiEnvelope) & BYO AI OpenAI-compatible presets
 │   └── haread-server/              # Clean Architecture Axum Gateway API (bin: api)
 ├── apps/
-│   ├── desktop/                    # Tauri v2 host (IPC commands, BookSessionPool, haread:// protocol, capabilities)
+│   ├── desktop/                    # Tauri v2 host (27 IPC commands, BookSessionPool, haread:// protocol, capabilities)
 │   └── ui/                         # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
 └── docs/
     └── INFRASTRUCTURE_SETUP.md     # Free-tier deployment & credentials setup guide
@@ -81,7 +81,7 @@ haread/
 ### Crate Dependency Boundaries
 
 - `haread-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
-- `haread-formats`: Depends on `haread-models` + pure format/archive parsers. Remains UI-agnostic and compiles cleanly on Desktop and Android.
+- `haread-formats`: Depends on `haread-models` + pure format/archive parsers (`zip`, `tar`, `sevenz-rust`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`). Remains UI-agnostic and compiles cleanly on Desktop and Android.
 - `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`). Owns all SQLite schema migrations, FTS5 sync updates, and `LocalVault` filesystem safety.
 - `haread-sync`: Depends on `haread-models` (+ `haread-storage` & `reqwest` when sync orchestration is wired). Never embeds vendor-specific auth SDKs.
 - `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>`) and user-configured BYO AI endpoints.
@@ -163,8 +163,8 @@ Every supported format implements `BookDocument: Send + Sync`:
 
 - **Format Detection** (`detector.rs`): Always inspect file magic bytes first (`%PDF-`, `AT&TFORM`, `ITSF`, `0xDE9A9B89`, `{\rtf`, `Rar!`, `7z`, `BOOKMOBI`/`TEXtREAd`), then fall back to extension for ZIP-container formats (`epub`, `cbz`, `docx`, `xps`, `ofd`, `pptx`, `hdz`) and text formats (`txt`, `md`, `html`, `fb2`).
 - **Two Rendering Paths**:
-  1. **Reflowable (`LayoutMode::Reflowable`)**: Rust extracts, normalizes, and sanitizes section XHTML/HTML (`ammonia`), rewriting relative resource paths to `<protocol_origin>/book/<book_id>/asset/<path>`. The WebView lays out content via CSS multi-column (`single`, `double`), vertical scroll (`scroll`), `direction: rtl`, or `writing-mode: vertical-rl`.
-  2. **Fixed-Layout (`LayoutMode::Fixed`)**: Comic archives (`cbz`/`cbt`) stream individual image pages via `/book/<book_id>/page/<index>`; PDF streams raw binary via `/book/<book_id>/raw` for high-DPI vector canvas rendering while Rust handles metadata, page count, and text extraction (`lopdf`).
+  1. **Reflowable (`LayoutMode::Reflowable`)**: Rust extracts, normalizes, and sanitizes section XHTML/HTML (`ammonia` preserving inline SVG elements/geometry & `<a href>` chapter links), rewrites relative `src`/`xlink:href`/`<image href>` paths to `<protocol_origin>/book/<book_id>/asset/<path>`, and extracts + scopes linked/inline CSS under `.hr-book-scope` (rewriting CSS `url(...)` fonts/images while keeping `@font-face`). The WebView lays out content via true horizontal CSS multi-column pagination (`single`, `double` with odd-column tail spacer & RTL support), vertical scroll (`scroll`), or `writing-mode: vertical-rl`, tracking precision structural XPath/CFI & chapter byte-weighted progress (`apps/ui/src/lib/readerEngine.ts`).
+  2. **Fixed-Layout (`LayoutMode::Fixed`)**: Comic archives (`cbz`/`cbt`/`cb7` via `sevenz-rust`) stream individual image pages via `/book/<book_id>/page/<index>` (`Single`, `Spread` with Solo Cover & `RTL Manga`, `Webtoon`); PDF streams raw binary via `/book/<book_id>/raw` for high-DPI vector canvas + aligned `TextLayer` + native PDF Outline TOC + `Single`/`Spread`/`Continuous Scroll` (lazy `IntersectionObserver`) + automatic page-1 cover thumbnail generation (`save_book_cover`).
 
 ### 5.2 Custom Protocol `haread://` (`apps/desktop/src/protocol.rs` & `session.rs`)
 
@@ -178,9 +178,9 @@ Every supported format implements `BookDocument: Send + Sync`:
 
 ### 5.3 Highlighting & Anti-Drift Text Offset Invariant
 
-When building reader highlights, notes, inline translations, text replacement rules, or hyphenation in `apps/ui`:
+When building reader highlights, search hit highlights, notes, inline translations, text replacement rules, or hyphenation in `apps/ui`:
 
-- **Never insert synthetic characters into document `TextNode`s.** All decorative badges (note icons, ruby/translation overlays, soft hyphens, regex text-rule replacements) must render via CSS `::before`/`::after` or the **CSS Custom Highlight API** (`CSS.highlights` + `StaticRange`) so character offsets and EPUB CFI ranges remain stable across reloads and cross-device sync.
+- **Never insert synthetic characters into document `TextNode`s.** All decorative badges (note icons, ruby/translation overlays, soft hyphens, regex text-rule replacements) and search/annotation highlights must render via CSS `::before`/`::after` or the **CSS Custom Highlight API** (`CSS.highlights` + `Range`/`StaticRange`, e.g. `::highlight(hr-search-hit)`) so character offsets and EPUB CFI ranges remain stable across reloads and cross-device sync.
 
 ---
 
@@ -188,7 +188,7 @@ When building reader highlights, notes, inline translations, text replacement ru
 
 Every new IPC command requires synchronized updates in **all three places**:
 
-1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]`.
+1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently 27 commands, including `search_in_book` and `save_book_cover`).
    - Validate all user-supplied IDs, queries, and paths before invoking storage/format engines.
    - Return `Result<T, String>` (mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files).
 2. **Capabilities** in `apps/desktop/capabilities/default.json` if the command requires additional Tauri plugin permissions.
@@ -203,11 +203,11 @@ Every new IPC command requires synchronized updates in **all three places**:
   - Always reference `var(--hr-bg)`, `var(--hr-surface)`, `var(--hr-elevated)`, `var(--hr-border)`, `var(--hr-text)`, `var(--hr-text-muted)`, `var(--hr-accent)`, etc. Never hardcode hex colors inside components except for user-customizable highlight palettes.
 - **Zustand Store (`apps/ui/src/store/useHareadStore.ts`)**:
   - Use granular field selectors in components (e.g., `const books = useHareadStore((s) => s.books);`) to avoid unnecessary re-renders during reading/scrolling.
-  - Keep non-UI business logic (parsing, hashing, encryption, SQL queries) in Rust, not in Zustand actions.
+  - Keep non-UI business logic (parsing, hashing, encryption, SQL queries, full-book search) in Rust, not in Zustand actions.
 - **TypeScript Strictness**:
   - `strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`. Avoid `any`; define explicit interfaces mirroring Rust Serde models in `haread-models`.
 - **Event Throttling**:
-  - High-frequency reader DOM events (`scroll`, `mousemove`, `resize`, `selectionchange`) must be throttled/debounced and guarded with refs so progress saves and viewport measurements do not trigger redundant React renders or SQLite writes.
+  - High-frequency reader DOM events (`scroll`, `wheel`, `mousemove`, `resize`, `selectionchange`) must be throttled/debounced and guarded with refs so progress saves and viewport measurements do not trigger redundant React renders or SQLite writes.
 
 ---
 
@@ -238,5 +238,5 @@ When altering any synced column in `crates/haread-storage/src/migrations.rs`, up
 ## 9. Logging, Privacy & Security Hygiene
 
 - Never log passwords, JWTs, refresh tokens, SMTP app passwords, API keys, or full user filesystem paths at `info` level.
-- Sanitize all HTML extracted from untrusted EPUB/HTML/MHTML/CHM/FB2 books before rendering inside reader views (`sandbox` attribute, strip `<script>` unless explicitly permitted).
+- Sanitize all HTML & CSS extracted from untrusted EPUB/HTML/MHTML/CHM/FB2 books before rendering inside reader views (`ammonia` + `.hr-book-scope` CSS scoping, strip `<script>`/`@import`/`expression(`).
 - Verify SHA-256 checksums (`script_sha256`) before executing any user-installed plugin inside an isolated sandbox.

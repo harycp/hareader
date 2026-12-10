@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   BarChart3,
   BookMarked,
@@ -18,12 +19,38 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { CommandPalette } from "./components/command/CommandPalette";
 import { BookCard } from "./components/library/BookCard";
 import { ReaderWorkspace } from "./components/reader/ReaderWorkspace";
+import { isTauriRuntime } from "./lib/tauri";
 import { type NavSection, useHareadStore } from "./store/useHareadStore";
+
+const SUPPORTED_DROP_EXTENSIONS = new Set([
+  "epub",
+  "pdf",
+  "cbz",
+  "cbt",
+  "cb7",
+  "txt",
+  "md",
+  "markdown",
+  "html",
+  "htm",
+  "xhtml",
+  "mhtml",
+  "mht",
+  "fb2",
+]);
+
+function filterSupportedDropPaths(paths: string[]): string[] {
+  return paths.filter((p) => {
+    const ext = p.split(".").pop()?.toLowerCase() ?? "";
+    return SUPPORTED_DROP_EXTENSIONS.has(ext);
+  });
+}
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   { id: "all", label: "All Books", icon: <BookOpen className="h-3.5 w-3.5" /> },
@@ -58,15 +85,25 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
 
 const SUPPORTED_TIERS = [
   {
-    tier: "Tier 1 (Phase 1 Aktif)",
-    formats: ["EPUB", "PDF", "CBZ", "CBT", "TXT", "MD", "HTML", "MHTML", "FB2"],
+    tier: "Tier 1 (Phase 1.5 Aktif)",
+    formats: [
+      "EPUB",
+      "PDF",
+      "CBZ",
+      "CBT",
+      "CB7",
+      "TXT",
+      "MD",
+      "HTML",
+      "MHTML",
+      "FB2",
+    ],
     color: "var(--hr-green)",
   },
   {
     tier: "Tier 2 (Phase 4)",
     formats: [
       "CBR",
-      "CB7",
       "MOBI",
       "AZW3",
       "DOCX",
@@ -117,6 +154,7 @@ export function App() {
   const setActiveTab = useHareadStore((s) => s.setActiveTab);
   const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
   const importViaDialog = useHareadStore((s) => s.importViaDialog);
+  const importPaths = useHareadStore((s) => s.importPaths);
   const openBookInTab = useHareadStore((s) => s.openBookInTab);
   const closeBookTab = useHareadStore((s) => s.closeBookTab);
   const toggleFavorite = useHareadStore((s) => s.toggleFavorite);
@@ -130,10 +168,54 @@ export function App() {
 
   const [creatingShelf, setCreatingShelf] = useState(false);
   const [newShelfName, setNewShelfName] = useState("");
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Native OS Drag-and-Drop file import via Tauri v2 Webview events
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (disposed) return;
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setIsDraggingFiles(true);
+        } else if (payload.type === "leave") {
+          setIsDraggingFiles(false);
+        } else if (payload.type === "drop") {
+          setIsDraggingFiles(false);
+          const supported = filterSupportedDropPaths(payload.paths);
+          if (supported.length > 0) {
+            void importPaths(supported);
+          } else if (payload.paths.length > 0) {
+            setStatusMessage(
+              "Format file tidak didukung. Gunakan EPUB, PDF, CBZ/CBT/CB7, TXT, MD, HTML, MHTML, atau FB2.",
+            );
+          }
+        }
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Non-fatal in preview environments
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [importPaths, setStatusMessage]);
 
   useEffect(() => {
     if (!statusMessage) return;
@@ -179,9 +261,37 @@ export function App() {
 
   return (
     <div
-      className="flex h-full w-full flex-col select-none"
+      className="relative flex h-full w-full flex-col select-none"
       style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
     >
+      {/* Native OS Drag-and-Drop Overlay */}
+      {isDraggingFiles && (
+        <div
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center backdrop-blur-xs"
+          style={{ backgroundColor: "rgba(18, 20, 26, 0.72)" }}
+        >
+          <div
+            className="flex flex-col items-center gap-3 rounded-lg border-2 border-dashed px-10 py-8 text-center shadow-2xl"
+            style={{
+              backgroundColor: "var(--hr-surface)",
+              borderColor: "var(--hr-accent)",
+              color: "var(--hr-text)",
+            }}
+          >
+            <Upload className="h-8 w-8" style={{ color: "var(--hr-accent)" }} />
+            <div className="text-sm font-semibold">
+              Lepaskan file untuk mengimpor ke LocalVault haread
+            </div>
+            <div
+              className="font-mono-hr text-[11px]"
+              style={{ color: "var(--hr-text-muted)" }}
+            >
+              EPUB • PDF • CBZ / CBT / CB7 • TXT • MD • HTML / MHTML • FB2
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Multi-Tab & Action Bar */}
       <header
         className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2"
@@ -710,7 +820,7 @@ export function App() {
                   >
                     {activeNav === "trash"
                       ? "Tidak ada buku di dalam Trash."
-                      : "Impor buku EPUB, PDF, CBZ/CBT, TXT, Markdown, HTML/MHTML, atau FB2 ke LocalVault. Semua parser berjalan native di Rust dengan streaming zero-copy haread://."}
+                      : "Tarik & lepas (Drag & Drop) atau impor buku EPUB, PDF, CBZ/CBT/CB7, TXT, Markdown, HTML/MHTML, atau FB2 ke LocalVault. Semua parser berjalan native di Rust dengan streaming zero-copy haread://."}
                   </p>
 
                   {activeNav !== "trash" && (

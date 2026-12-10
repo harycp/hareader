@@ -100,6 +100,17 @@ body,
         "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
 }
 
+/* Anti-drift CSS Custom Highlight API styling for in-book search hits */
+::highlight(hr-search-hit) {
+    background-color: rgba(229, 192, 123, 0.35);
+    color: inherit;
+}
+
+::highlight(hr-search-active) {
+    background-color: rgba(116, 173, 232, 0.55);
+    color: inherit;
+}
+
 /* Reflowable book prose styling (strictly preserves DOM text offsets for Phase 2 highlights) */
 .hr-reader-prose {
     user-select: text;
@@ -145,15 +156,19 @@ body,
     background-color: var(--hr-surface);
     color: var(--hr-text-muted);
     border-radius: 0 4px 4px 0;
+    break-inside: avoid;
 }
 
 .hr-reader-prose img,
 .hr-reader-prose svg {
     max-width: 100%;
+    max-height: calc(100vh - 180px);
     height: auto;
     display: block;
     margin: 1em auto;
     border-radius: 4px;
+    object-fit: contain;
+    break-inside: avoid;
 }
 
 .hr-reader-prose pre,
@@ -168,6 +183,7 @@ body,
     padding: 0.85em 1em;
     overflow-x: auto;
     border: 1px solid var(--hr-border);
+    break-inside: avoid;
 }
 
 .hr-reader-prose code {
@@ -183,6 +199,7 @@ body,
     color: var(--hr-accent);
     text-decoration: underline;
     text-underline-offset: 2px;
+    cursor: pointer;
 }
 
 .hr-reader-prose table {
@@ -190,6 +207,7 @@ body,
     border-collapse: collapse;
     margin: 1em 0;
     font-size: 0.9em;
+    break-inside: avoid;
 }
 
 .hr-reader-prose th,
@@ -207,6 +225,73 @@ body,
     border: 0;
     border-top: 1px solid var(--hr-border);
     margin: 1.5em 0;
+}
+
+/* Paginated horizontal multi-column container hides scrollbars cleanly */
+.hr-paginated-viewport {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.hr-paginated-viewport::-webkit-scrollbar {
+    display: none;
+}
+
+/* PDF Text Layer overlay aligned with pdfjs-dist v6 CSS custom property contract */
+.hr-pdf-text-layer {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    opacity: 1;
+    line-height: 1;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-align: initial;
+    text-size-adjust: none;
+    -webkit-text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+    z-index: 2;
+    --min-font-size: 1;
+    --total-scale-factor: var(--scale-factor, 1);
+    --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+    --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.hr-pdf-text-layer :is(span, br) {
+    color: transparent;
+    position: absolute;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.hr-pdf-text-layer > :not(.markedContent),
+.hr-pdf-text-layer .markedContent span:not(.markedContent) {
+    z-index: 1;
+    --font-height: 0;
+    font-size: calc(var(--text-scale-factor) * var(--font-height));
+    --scale-x: 1;
+    --rotate: 0deg;
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+        scale(var(--min-font-size-inv));
+}
+
+.hr-pdf-text-layer .markedContent {
+    display: contents;
+}
+
+.hr-pdf-text-layer span[role="img"] {
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+}
+
+.hr-pdf-text-layer ::selection {
+    background: rgba(116, 173, 232, 0.38);
+    color: transparent;
 }
 
 /* Slim workspace scrollbars */

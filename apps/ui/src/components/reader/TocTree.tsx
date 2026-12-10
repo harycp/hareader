@@ -5,14 +5,37 @@ import type { TocNode } from "../../lib/tauri";
 interface TocTreeProps {
   nodes: TocNode[];
   activeSection: number;
-  onSelectSection: (sectionIndex: number) => void;
+  onSelectNode: (node: TocNode) => void;
   depth?: number;
+}
+
+/**
+ * Recursively filters a TOC tree while keeping ancestor nodes whose descendants match.
+ */
+export function filterTocTree(nodes: TocNode[], query: string): TocNode[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return nodes;
+
+  const out: TocNode[] = [];
+  for (const node of nodes) {
+    const filteredChildren = filterTocTree(node.children, needle);
+    if (
+      node.label.toLowerCase().includes(needle) ||
+      filteredChildren.length > 0
+    ) {
+      out.push({
+        ...node,
+        children: filteredChildren,
+      });
+    }
+  }
+  return out;
 }
 
 export function TocTree({
   nodes,
   activeSection,
-  onSelectSection,
+  onSelectNode,
   depth = 0,
 }: TocTreeProps) {
   return (
@@ -22,7 +45,7 @@ export function TocTree({
           key={node.id}
           node={node}
           activeSection={activeSection}
-          onSelectSection={onSelectSection}
+          onSelectNode={onSelectNode}
           depth={depth}
         />
       ))}
@@ -33,12 +56,12 @@ export function TocTree({
 function TocNodeItem({
   node,
   activeSection,
-  onSelectSection,
+  onSelectNode,
   depth,
 }: {
   node: TocNode;
   activeSection: number;
-  onSelectSection: (sectionIndex: number) => void;
+  onSelectNode: (node: TocNode) => void;
   depth: number;
 }) {
   const [expanded, setExpanded] = useState(true);
@@ -46,6 +69,7 @@ function TocNodeItem({
   const isActive =
     typeof node.section_index === "number" &&
     node.section_index === activeSection;
+  const isNavigable = typeof node.section_index === "number";
 
   return (
     <div>
@@ -77,10 +101,10 @@ function TocNodeItem({
 
         <button
           type="button"
-          disabled={typeof node.section_index !== "number"}
+          disabled={!isNavigable}
           onClick={() => {
-            if (typeof node.section_index === "number") {
-              onSelectSection(node.section_index);
+            if (isNavigable) {
+              onSelectNode(node);
             }
           }}
           className="min-w-0 flex-1 truncate text-left disabled:opacity-50"
@@ -94,7 +118,7 @@ function TocNodeItem({
         <TocTree
           nodes={node.children}
           activeSection={activeSection}
-          onSelectSection={onSelectSection}
+          onSelectNode={onSelectNode}
           depth={depth + 1}
         />
       )}

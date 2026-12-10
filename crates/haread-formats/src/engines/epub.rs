@@ -15,9 +15,10 @@ use quick_xml::{Reader, events::Event};
 use zip::ZipArchive;
 
 use crate::{
-    AssetBytes, BookDocument, RenderedPage, SectionPayload,
+    AssetBytes, BookDocument, RenderedPage, SectionPayload, SectionStylesheet,
     sanitize::{
-        decode_text_auto, extract_body_inner, guess_mime_type, resolve_relative_path,
+        decode_text_auto, extract_body_inner, extract_inline_styles,
+        extract_linked_stylesheet_hrefs, guess_mime_type, resolve_relative_path,
         sanitize_book_html, strip_html_to_plain_text,
     },
 };
@@ -201,13 +202,38 @@ impl BookDocument for EpubDocument {
             .ok_or_else(|| HareadError::NotFound(format!("Section {index} out of bounds")))?;
         let raw_bytes = self.read_entry_bytes(&sec.href)?;
         let (decoded, _) = decode_text_auto(&raw_bytes);
+        let section_dir = parent_dir(&sec.href);
+
+        // Extract linked `<link rel="stylesheet">` and inline `<style>` blocks for scoped rendering
+        let mut stylesheets = Vec::new();
+        for rel_href in extract_linked_stylesheet_hrefs(&decoded) {
+            let resolved_css_path = resolve_relative_path(&section_dir, &rel_href);
+            if let Ok(css_bytes) = self.read_entry_bytes(&resolved_css_path) {
+                let (css_text, _) = decode_text_auto(&css_bytes);
+                if !css_text.trim().is_empty() {
+                    stylesheets.push(SectionStylesheet {
+                        base_path: parent_dir(&resolved_css_path),
+                        css: css_text,
+                    });
+                }
+            }
+        }
+        for inline_css in extract_inline_styles(&decoded) {
+            stylesheets.push(SectionStylesheet {
+                base_path: section_dir.clone(),
+                css: inline_css,
+            });
+        }
+
         let body = extract_body_inner(&decoded);
         let clean_html = sanitize_book_html(body);
         Ok(SectionPayload {
             index,
             href: sec.href.clone(),
             html: clean_html,
-            base_path: parent_dir(&sec.href),
+            base_path: section_dir,
+            stylesheets,
+            scoped_css: Vec::new(),
         })
     }
 
@@ -465,7 +491,6 @@ fn parse_opf(opf_xml: &str, opf_dir: &str, path: &Path) -> HareadResult<ParsedOp
         })
         .map(|item| item.href.clone());
 
-    // Cover resolution: EPUB 3 `properties="cover-image"` -> EPUB 2 `<meta name="cover" content="id">` -> heuristic image id/href containing "cover"
     let cover_href = manifest
         .values()
         .find(|item| {
@@ -538,6 +563,20 @@ fn insert_spine_ref(e: &quick_xml::events::BytesStart<'_>, spine_ids: &mut Vec<S
             spine_ids.push(v.to_string());
         }
     }
+}
+
+/// Resolves a TOC href preserving `#fragment` while returning `(file_path_without_fragment, full_href_with_fragment)`.
+fn resolve_toc_href(base_dir: &str, raw_href: &str) -> (String, String) {
+    let (path_part, fragment) = match raw_href.split_once('#') {
+        Some((p, f)) => (p, Some(f)),
+        None => (raw_href, None),
+    };
+    let resolved_path = resolve_relative_path(base_dir, path_part);
+    let full = match fragment {
+        Some(f) if !f.is_empty() => format!("{resolved_path}#{f}"),
+        _ => resolved_path.clone(),
+    };
+    (resolved_path, full)
 }
 
 fn parse_ncx(
@@ -625,9 +664,9 @@ fn apply_ncx_content(
         if local_name(attr.key.as_ref()).eq_ignore_ascii_case("src")
             && let Ok(v) = attr.unescape_value()
         {
-            let resolved = resolve_relative_path(ncx_dir, &v);
-            node.section_index = section_index_by_href.get(&resolved).copied();
-            node.href = resolved;
+            let (base_path, full_href) = resolve_toc_href(ncx_dir, &v);
+            node.section_index = section_index_by_href.get(&base_path).copied();
+            node.href = full_href;
         }
     }
 }
@@ -641,7 +680,8 @@ fn parse_epub3_nav(
     let mut buf = Vec::new();
     let mut in_toc_nav = false;
     let mut in_anchor = false;
-    let mut current_href = String::new();
+    let mut current_base_path = String::new();
+    let mut current_full_href = String::new();
     let mut current_label = String::new();
     let mut nodes = Vec::new();
     let mut counter = 0usize;
@@ -663,12 +703,15 @@ fn parse_epub3_nav(
                 } else if in_toc_nav && tag == "a" {
                     in_anchor = true;
                     current_label.clear();
-                    current_href.clear();
+                    current_base_path.clear();
+                    current_full_href.clear();
                     for attr in e.attributes().flatten() {
                         if local_name(attr.key.as_ref()).eq_ignore_ascii_case("href")
                             && let Ok(v) = attr.unescape_value()
                         {
-                            current_href = resolve_relative_path(nav_dir, &v);
+                            let (base, full) = resolve_toc_href(nav_dir, &v);
+                            current_base_path = base;
+                            current_full_href = full;
                         }
                     }
                 }
@@ -686,13 +729,13 @@ fn parse_epub3_nav(
                 if tag == "a" && in_anchor {
                     in_anchor = false;
                     let label = current_label.trim().to_string();
-                    if !label.is_empty() && !current_href.is_empty() {
+                    if !label.is_empty() && !current_full_href.is_empty() {
                         counter += 1;
                         nodes.push(TocNode {
                             id: format!("nav-{counter}"),
                             label,
-                            section_index: section_index_by_href.get(&current_href).copied(),
-                            href: current_href.clone(),
+                            section_index: section_index_by_href.get(&current_base_path).copied(),
+                            href: current_full_href.clone(),
                             children: Vec::new(),
                         });
                     }
@@ -756,7 +799,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_real_epub_metadata_toc_sections_assets_and_cover() {
+    fn parses_real_epub_metadata_toc_sections_assets_css_and_cover() {
         let tmp = NamedTempFile::new().expect("temp epub");
         {
             let mut zip = ZipWriter::new(tmp.reopen().expect("reopen"));
@@ -784,6 +827,7 @@ mod tests {
                   </metadata>
                   <manifest>
                     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                    <item id="css" href="styles/main.css" media-type="text/css"/>
                     <item id="cover-img" href="images/cover.png" media-type="image/png" properties="cover-image"/>
                     <item id="ch1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
                   </manifest>
@@ -797,14 +841,18 @@ mod tests {
             zip.start_file("OEBPS/nav.xhtml", opts).unwrap();
             zip.write_all(
                 br#"<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
-                  <nav epub:type="toc"><ol><li><a href="text/ch1.xhtml">Chapter 1: Arrakis</a></li></ol></nav>
+                  <nav epub:type="toc"><ol><li><a href="text/ch1.xhtml#intro">Chapter 1: Arrakis</a></li></ol></nav>
                 </body></html>"#,
             )
             .unwrap();
 
+            zip.start_file("OEBPS/styles/main.css", opts).unwrap();
+            zip.write_all(b"p.lead { font-style: italic; text-indent: 1.5em; }")
+                .unwrap();
+
             zip.start_file("OEBPS/text/ch1.xhtml", opts).unwrap();
             zip.write_all(
-                br#"<html><body><h1>Arrakis</h1><p>Desert planet.</p><script>evil()</script><img src="../images/cover.png"/></body></html>"#,
+                br#"<html><head><link rel="stylesheet" href="../styles/main.css"/></head><body><h1 id="intro">Arrakis</h1><p class="lead">Desert planet.</p><script>evil()</script><img src="../images/cover.png"/></body></html>"#,
             )
             .unwrap();
 
@@ -822,12 +870,15 @@ mod tests {
         assert_eq!(doc.sections().len(), 1);
         assert_eq!(doc.toc().len(), 1);
         assert_eq!(doc.toc()[0].label, "Chapter 1: Arrakis");
+        assert_eq!(doc.toc()[0].href, "OEBPS/text/ch1.xhtml#intro");
         assert_eq!(doc.toc()[0].section_index, Some(0));
 
         let sec = doc.load_section_html(0).expect("load ch1");
         assert!(sec.html.contains("Desert planet."));
         assert!(!sec.html.contains("<script"));
         assert_eq!(sec.base_path, "OEBPS/text");
+        assert_eq!(sec.stylesheets.len(), 1);
+        assert!(sec.stylesheets[0].css.contains("font-style: italic"));
 
         let cover = doc.extract_cover().expect("cover").expect("some cover");
         assert_eq!(cover.mime_type, "image/png");

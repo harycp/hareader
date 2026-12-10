@@ -71,6 +71,15 @@ export interface SectionPayload {
   href: string;
   html: string;
   base_path: string;
+  scoped_css?: string[];
+}
+
+export interface BookSearchMatch {
+  section_index: number;
+  section_title: string;
+  snippet: string;
+  match_text: string;
+  occurrence_in_section: number;
 }
 
 export interface ReadingProgress {
@@ -224,6 +233,27 @@ export async function getBookSection(
   sectionIndex: number,
 ): Promise<SectionPayload> {
   return invoke<SectionPayload>("get_book_section", { bookId, sectionIndex });
+}
+
+export async function searchInBook(
+  bookId: string,
+  query: string,
+  maxResults = 80,
+): Promise<BookSearchMatch[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<BookSearchMatch[]>("search_in_book", {
+    bookId,
+    query,
+    maxResults,
+  });
+}
+
+export async function saveBookCover(
+  bookId: string,
+  dataUrl: string,
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string>("save_book_cover", { bookId, dataUrl });
 }
 
 export async function toggleBookFavorite(

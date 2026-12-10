@@ -16,6 +16,7 @@ md-5 = "0.10"
 pulldown-cmark = "0.13"
 quick-xml = "0.37"
 serde.workspace = true
+sevenz-rust = "0.6"
 tar = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

@@ -210,6 +210,17 @@ impl StorageEngine {
         Ok(())
     }
 
+    pub fn update_book_cover_hash(&self, book_id: &str, cover_hash: &str) -> HareadResult<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE books SET cover_hash = ?1, updated_at = ?2 WHERE id = ?3",
+            params![cover_hash, now, book_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn soft_delete_book(&self, book_id: &str) -> HareadResult<()> {
         let now = Utc::now().to_rfc3339();
         let conn = self.lock_conn()?;
@@ -674,6 +685,19 @@ mod tests {
         let loaded_prog = storage.get_reading_progress(&book.id).unwrap().unwrap();
         assert_eq!(loaded_prog.chapter_index, 3);
         assert!((loaded_prog.percentage - 42.5).abs() < 0.01);
+
+        storage
+            .update_book_cover_hash(&book.id, "cover-md5-1")
+            .unwrap();
+        assert_eq!(
+            storage
+                .get_book(&book.id)
+                .unwrap()
+                .unwrap()
+                .cover_hash
+                .as_deref(),
+            Some("cover-md5-1")
+        );
 
         storage.soft_delete_book(&book.id).unwrap();
         assert!(storage.list_books(false).unwrap().is_empty());

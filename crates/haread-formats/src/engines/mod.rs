@@ -43,6 +43,7 @@ pub fn open_book(
         BookFormat::Fb2 => Ok(Box::new(fb2::Fb2Document::open(path)?)),
         BookFormat::Cbz => Ok(Box::new(comic::ComicDocument::open_cbz(path)?)),
         BookFormat::Cbt => Ok(Box::new(comic::ComicDocument::open_cbt(path)?)),
+        BookFormat::Cb7 => Ok(Box::new(comic::ComicDocument::open_cb7(path)?)),
         other => Err(HareadError::UnsupportedFormat(format!(
             "Parser untuk format '{}' akan hadir pada Phase 4 (Tier 2/3)",
             other.as_str()

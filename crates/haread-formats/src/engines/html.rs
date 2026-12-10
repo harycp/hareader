@@ -8,10 +8,10 @@ use haread_models::{
 };
 
 use crate::{
-    AssetBytes, BookDocument, RenderedPage, SectionPayload,
+    AssetBytes, BookDocument, RenderedPage, SectionPayload, SectionStylesheet,
     sanitize::{
-        decode_text_auto, extract_body_inner, guess_mime_type, sanitize_book_html,
-        strip_html_to_plain_text,
+        decode_text_auto, extract_body_inner, extract_inline_styles, guess_mime_type,
+        sanitize_book_html, strip_html_to_plain_text,
     },
 };
 
@@ -21,6 +21,7 @@ pub struct HtmlDocument {
     toc: Vec<TocNode>,
     sections: Vec<SectionInfo>,
     body_html: String,
+    stylesheets: Vec<SectionStylesheet>,
     assets: HashMap<String, AssetBytes>,
 }
 
@@ -42,6 +43,13 @@ impl HtmlDocument {
             .to_string();
 
         let title = extract_html_title(&html_source).unwrap_or(fallback_title);
+        let stylesheets = extract_inline_styles(&html_source)
+            .into_iter()
+            .map(|css| SectionStylesheet {
+                base_path: String::new(),
+                css,
+            })
+            .collect();
         let body = sanitize_book_html(extract_body_inner(&html_source));
 
         let sections = vec![SectionInfo {
@@ -75,6 +83,7 @@ impl HtmlDocument {
             toc,
             sections,
             body_html: body,
+            stylesheets,
             assets,
         })
     }
@@ -112,6 +121,8 @@ impl BookDocument for HtmlDocument {
             href: "index.html".to_string(),
             html: self.body_html.clone(),
             base_path: String::new(),
+            stylesheets: self.stylesheets.clone(),
+            scoped_css: Vec::new(),
         })
     }
 

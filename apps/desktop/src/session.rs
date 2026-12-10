@@ -1,4 +1,4 @@
-//! Open book session pool and LocalVault import pipeline for `haread-desktop`.
+//! Open book session pool, in-book search, cover storage, and LocalVault import pipeline.
 
 use std::{
     collections::HashMap,
@@ -6,10 +6,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use chrono::Utc;
 use haread_formats::{
-    BookDocument, SectionPayload, compute_file_fingerprint, guess_image_extension, md5_bytes_hex,
-    open_book, rewrite_html_asset_urls,
+    BookDocument, BookSearchMatch, SectionPayload, compute_file_fingerprint, guess_image_extension,
+    md5_bytes_hex, open_book, rewrite_html_asset_urls, sanitize_and_scope_book_css,
+    search_document,
 };
 use haread_models::{
     Book, BookMetadata, HareadError, HareadResult, LayoutMode, ReadingProgress, SectionInfo,
@@ -18,6 +20,8 @@ use haread_models::{
 use haread_storage::StorageEngine;
 use serde::Serialize;
 use uuid::Uuid;
+
+const MAX_COVER_BYTES: usize = 2 * 1024 * 1024; // 2 MiB ceiling for generated cover thumbnails
 
 /// Payload returned to the frontend when opening a book in the reader workspace.
 #[derive(Debug, Clone, Serialize)]
@@ -185,7 +189,8 @@ pub fn open_book_session(
     })
 }
 
-/// Loads a reflowable section and rewrites relative image/media `src` paths to `haread://` URLs.
+/// Loads a reflowable section, rewrites relative image/SVG asset paths to `haread://` URLs,
+/// and produces `.hr-book-scope`-isolated stylesheets with rewritten font/image `url(...)`.
 pub fn load_rewritten_section(
     storage: &StorageEngine,
     pool: &BookSessionPool,
@@ -201,7 +206,68 @@ pub fn load_rewritten_section(
         book_id
     );
     payload.html = rewrite_html_asset_urls(&payload.html, &payload.base_path, &asset_prefix);
+    payload.scoped_css = payload
+        .stylesheets
+        .iter()
+        .map(|sheet| {
+            sanitize_and_scope_book_css(
+                &sheet.css,
+                &sheet.base_path,
+                &asset_prefix,
+                ".hr-book-scope",
+            )
+        })
+        .filter(|css| !css.trim().is_empty())
+        .collect();
+    payload.stylesheets.clear();
     Ok(payload)
+}
+
+/// Runs streaming full-text search across all sections of an open book.
+pub fn search_open_book(
+    storage: &StorageEngine,
+    pool: &BookSessionPool,
+    book_id: &str,
+    query: &str,
+    max_results: usize,
+) -> HareadResult<Vec<BookSearchMatch>> {
+    let doc = pool.get_or_open(storage, book_id)?;
+    Ok(search_document(&*doc, query, max_results.clamp(1, 200)))
+}
+
+/// Saves a generated cover image (e.g. from PDF page 1 canvas) into `LocalVault` and updates SQLite.
+pub fn save_book_cover_from_data_url(
+    storage: &StorageEngine,
+    book_id: &str,
+    data_url: &str,
+) -> HareadResult<String> {
+    let (mime, b64_part) = if let Some(rest) = data_url.strip_prefix("data:") {
+        let Some((header, payload)) = rest.split_once(',') else {
+            return Err(HareadError::ParseError(
+                "Format data URL cover tidak valid".to_string(),
+            ));
+        };
+        let mime = header.split(';').next().unwrap_or("image/jpeg");
+        (mime, payload)
+    } else {
+        ("image/jpeg", data_url)
+    };
+
+    let bytes = BASE64_STANDARD
+        .decode(b64_part.trim())
+        .map_err(|e| HareadError::ParseError(format!("Base64 cover tidak valid: {e}")))?;
+
+    if bytes.is_empty() || bytes.len() > MAX_COVER_BYTES {
+        return Err(HareadError::ParseError(
+            "Ukuran gambar cover melebihi batas 2 MiB atau kosong".to_string(),
+        ));
+    }
+
+    let ext = guess_image_extension(mime, &bytes);
+    storage.vault().save_cover_bytes(book_id, ext, &bytes)?;
+    let hash = md5_bytes_hex(&bytes);
+    storage.update_book_cover_hash(book_id, &hash)?;
+    Ok(hash)
 }
 
 /// Resolves the canonical protocol origin used by WebView (`http://haread.localhost` on Windows WebView2).

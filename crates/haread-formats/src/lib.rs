@@ -1,13 +1,23 @@
-//! Unified `BookDocument` trait, magic-byte detector, fingerprinting, HTML sanitization,
-//! and native Rust Tier 1 format engines (`EPUB`, `PDF`, `CBZ`, `CBT`, `TXT`, `MD`, `HTML`, `MHTML`, `FB2`).
+//! Unified `BookDocument` trait, magic-byte detector, fingerprinting, HTML/CSS sanitization,
+//! streaming in-book search, and native Rust Tier 1 format engines
+//! (`EPUB`, `PDF`, `CBZ`, `CBT`, `CB7`, `TXT`, `MD`, `HTML`, `MHTML`, `FB2`).
 
 pub mod detector;
 pub mod engines;
 pub mod hash;
 pub mod sanitize;
+pub mod search;
 
 use haread_models::{BookFormat, BookMetadata, HareadResult, LayoutMode, SectionInfo, TocNode};
 use serde::{Deserialize, Serialize};
+
+/// A raw stylesheet extracted from an EPUB/HTML section together with its archive base directory
+/// so relative `url(...)` references (fonts, backgrounds) can be rewritten to `haread://`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SectionStylesheet {
+    pub base_path: String,
+    pub css: String,
+}
 
 /// Normalized payload returned by a reflowable section for WebView rendering via `haread://`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,6 +26,12 @@ pub struct SectionPayload {
     pub href: String,
     pub html: String,
     pub base_path: String,
+    /// Raw extracted stylesheets (rewritten & scoped into `scoped_css` when served to WebView).
+    #[serde(default)]
+    pub stylesheets: Vec<SectionStylesheet>,
+    /// Sanitized, URL-rewritten, `.hr-book-scope`-isolated CSS ready to inject in the reader.
+    #[serde(default)]
+    pub scoped_css: Vec<String>,
 }
 
 /// Binary asset payload served over custom protocol `haread://book/<id>/asset/<path>`.
@@ -53,4 +69,7 @@ pub trait BookDocument: Send + Sync {
 pub use detector::detect_format;
 pub use engines::open_book;
 pub use hash::{FileFingerprint, compute_file_fingerprint, md5_bytes_hex};
-pub use sanitize::{guess_image_extension, guess_mime_type, rewrite_html_asset_urls};
+pub use sanitize::{
+    guess_image_extension, guess_mime_type, rewrite_html_asset_urls, sanitize_and_scope_book_css,
+};
+pub use search::{BookSearchMatch, search_document};

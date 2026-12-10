@@ -1,4 +1,4 @@
-//! Native Rust Comic Archive (`CBZ` ZIP & `CBT` TAR) Fixed-Layout document engine.
+//! Native Rust Comic Archive (`CBZ` ZIP, `CBT` TAR, & `CB7` 7-Zip) Fixed-Layout document engine.
 
 use std::{
     cmp::Ordering,
@@ -18,6 +18,7 @@ use crate::{AssetBytes, BookDocument, RenderedPage, SectionPayload, sanitize::gu
 enum ComicBacking {
     Zip(Mutex<ZipArchive<File>>),
     Tar(PathBuf),
+    SevenZ(PathBuf),
 }
 
 pub struct ComicDocument {
@@ -88,6 +89,38 @@ impl ComicDocument {
         Ok(Self::build(
             BookFormat::Cbt,
             ComicBacking::Tar(path.to_path_buf()),
+            pages,
+            path,
+        ))
+    }
+
+    pub fn open_cb7(path: &Path) -> HareadResult<Self> {
+        let file = File::open(path).map_err(|e| HareadError::IoError(e.to_string()))?;
+        let len = file
+            .metadata()
+            .map_err(|e| HareadError::IoError(e.to_string()))?
+            .len();
+        let reader = sevenz_rust::SevenZReader::new(file, len, sevenz_rust::Password::empty())
+            .map_err(|e| HareadError::ParseError(format!("CB7 archive invalid: {e}")))?;
+
+        let mut pages: Vec<String> = reader
+            .archive()
+            .files
+            .iter()
+            .filter(|f| !f.is_directory() && is_supported_comic_image(f.name()))
+            .map(|f| f.name().to_string())
+            .collect();
+        pages.sort_by(|a, b| natural_cmp(a, b));
+
+        if pages.is_empty() {
+            return Err(HareadError::ParseError(
+                "Tidak ada halaman gambar ditemukan di dalam CB7".to_string(),
+            ));
+        }
+
+        Ok(Self::build(
+            BookFormat::Cb7,
+            ComicBacking::SevenZ(path.to_path_buf()),
             pages,
             path,
         ))
@@ -188,6 +221,36 @@ impl ComicDocument {
                     "Halaman komik tidak ditemukan: {entry_name}"
                 )))
             }
+            ComicBacking::SevenZ(path) => {
+                let file = File::open(path).map_err(|e| HareadError::IoError(e.to_string()))?;
+                let len = file
+                    .metadata()
+                    .map_err(|e| HareadError::IoError(e.to_string()))?
+                    .len();
+                let mut reader =
+                    sevenz_rust::SevenZReader::new(file, len, sevenz_rust::Password::empty())
+                        .map_err(|e| HareadError::ParseError(e.to_string()))?;
+
+                let mut found: Option<Vec<u8>> = None;
+                reader
+                    .for_each_entries(|entry, data_reader| {
+                        if entry.name() == entry_name {
+                            let mut buf =
+                                Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+                            data_reader.read_to_end(&mut buf)?;
+                            found = Some(buf);
+                            return Ok(false);
+                        }
+                        Ok(true)
+                    })
+                    .map_err(|e| HareadError::ParseError(e.to_string()))?;
+
+                found.ok_or_else(|| {
+                    HareadError::NotFound(format!(
+                        "Halaman komik CB7 tidak ditemukan: {entry_name}"
+                    ))
+                })
+            }
         }
     }
 }
@@ -261,10 +324,15 @@ fn is_supported_comic_image(name: &str) -> bool {
     }
     lower.ends_with(".jpg")
         || lower.ends_with(".jpeg")
+        || lower.ends_with(".jfif")
+        || lower.ends_with(".jpe")
         || lower.ends_with(".png")
         || lower.ends_with(".webp")
+        || lower.ends_with(".avif")
         || lower.ends_with(".gif")
         || lower.ends_with(".bmp")
+        || lower.ends_with(".tif")
+        || lower.ends_with(".tiff")
 }
 
 /// Natural numeric sort so `page2.jpg` comes before `page10.jpg`.
