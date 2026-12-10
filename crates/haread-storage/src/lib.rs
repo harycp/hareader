@@ -1,0 +1,347 @@
+pub mod migrations;
+pub mod vault;
+
+use chrono::{DateTime, Utc};
+use haread_models::{Book, BookFormat, HareadError, HareadResult, LayoutMode, Shelf, UserSettings};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
+use std::sync::Mutex;
+
+pub use vault::LocalVault;
+
+/// Thread-safe unified local SQLite + FTS5 storage handle.
+pub struct StorageEngine {
+    conn: Mutex<Connection>,
+    vault: LocalVault,
+}
+
+impl StorageEngine {
+    pub fn open_in_vault(vault_root: impl AsRef<Path>) -> HareadResult<Self> {
+        let vault = LocalVault::open(vault_root)?;
+        let conn = Connection::open(vault.database_path())
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        migrations::run_migrations(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            vault,
+        })
+    }
+
+    pub fn vault(&self) -> &LocalVault {
+        &self.vault
+    }
+
+    fn lock_conn(&self) -> HareadResult<std::sync::MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| HareadError::StorageError("Database mutex poisoned".to_string()))
+    }
+
+    pub fn upsert_book(&self, book: &Book) -> HareadResult<()> {
+        let conn = self.lock_conn()?;
+        let layout_str = match book.layout {
+            LayoutMode::Reflowable => "reflowable",
+            LayoutMode::Fixed => "fixed",
+        };
+        conn.execute(
+            r#"
+            INSERT INTO books (
+                id, user_id, title, author, description, md5, partial_md5, format,
+                publisher, file_size, page_count, local_path, remote_object_key,
+                cover_hash, cover_url, cover_public_id,
+                charset, published_at, identifier, language, subject, rights, isbn, layout,
+                is_favorite, is_pinned, added_at, last_opened_at, updated_at, deleted_at
+            ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                ?9, ?10, ?11, ?12, ?13,
+                ?14, ?15, ?16,
+                ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
+                ?25, ?26, ?27, ?28, ?29, ?30
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title,
+                author = excluded.author,
+                description = excluded.description,
+                publisher = excluded.publisher,
+                page_count = excluded.page_count,
+                local_path = excluded.local_path,
+                remote_object_key = excluded.remote_object_key,
+                cover_hash = excluded.cover_hash,
+                cover_url = excluded.cover_url,
+                cover_public_id = excluded.cover_public_id,
+                is_favorite = excluded.is_favorite,
+                is_pinned = excluded.is_pinned,
+                last_opened_at = excluded.last_opened_at,
+                updated_at = excluded.updated_at,
+                deleted_at = excluded.deleted_at
+            "#,
+            params![
+                book.id,
+                book.user_id,
+                book.title,
+                book.author,
+                book.description,
+                book.md5,
+                book.partial_md5,
+                book.format.as_str(),
+                book.publisher,
+                book.file_size,
+                book.page_count,
+                book.local_path,
+                book.remote_object_key,
+                book.cover_hash,
+                book.cover_url,
+                book.cover_public_id,
+                book.charset,
+                book.published_at,
+                book.identifier,
+                book.language,
+                book.subject,
+                book.rights,
+                book.isbn,
+                layout_str,
+                i32::from(book.is_favorite),
+                i32::from(book.is_pinned),
+                book.added_at.to_rfc3339(),
+                book.last_opened_at.map(|d| d.to_rfc3339()),
+                book.updated_at.to_rfc3339(),
+                book.deleted_at.map(|d| d.to_rfc3339()),
+            ],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        conn.execute("DELETE FROM books_fts WHERE book_id = ?1", params![book.id])
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        if book.deleted_at.is_none() {
+            conn.execute(
+                "INSERT INTO books_fts (book_id, title, author, description, publisher, isbn) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    book.id,
+                    book.title,
+                    book.author,
+                    book.description.as_deref().unwrap_or(""),
+                    book.publisher.as_deref().unwrap_or(""),
+                    book.isbn.as_deref().unwrap_or(""),
+                ],
+            )
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    pub fn list_books(&self, include_deleted: bool) -> HareadResult<Vec<Book>> {
+        let conn = self.lock_conn()?;
+        let sql = if include_deleted {
+            "SELECT * FROM books ORDER BY is_pinned DESC, updated_at DESC"
+        } else {
+            "SELECT * FROM books WHERE deleted_at IS NULL ORDER BY is_pinned DESC, updated_at DESC"
+        };
+        let mut stmt = conn
+            .prepare(sql)
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], map_book_row)
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn search_books_fts(&self, query: &str) -> HareadResult<Vec<Book>> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return self.list_books(false);
+        }
+        let conn = self.lock_conn()?;
+        let fts_query = trimmed
+            .split_whitespace()
+            .map(|token| format!("\"{}\"*", token.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT b.* FROM books b
+                INNER JOIN books_fts f ON b.id = f.book_id
+                WHERE books_fts MATCH ?1 AND b.deleted_at IS NULL
+                ORDER BY bm25(books_fts)
+                LIMIT 100
+                "#,
+            )
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        let rows = stmt
+            .query_map(params![fts_query], map_book_row)
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_shelves(&self) -> HareadResult<Vec<Shelf>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT id, user_id, name, sort_order, created_at, updated_at, deleted_at FROM shelves WHERE deleted_at IS NULL ORDER BY sort_order ASC, name ASC")
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Shelf {
+                    id: row.get(0)?,
+                    user_id: row.get(1)?,
+                    name: row.get(2)?,
+                    sort_order: row.get(3)?,
+                    created_at: parse_dt(row.get::<_, String>(4)?),
+                    updated_at: parse_dt(row.get::<_, String>(5)?),
+                    deleted_at: row.get::<_, Option<String>>(6)?.map(parse_dt),
+                })
+            })
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        let mut shelves = Vec::new();
+        for r in rows {
+            shelves.push(r.map_err(|e| HareadError::StorageError(e.to_string()))?);
+        }
+        Ok(shelves)
+    }
+
+    pub fn get_settings(&self) -> HareadResult<UserSettings> {
+        let conn = self.lock_conn()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM kv_settings WHERE key = 'user_settings'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+        match raw {
+            Some(json) => Ok(serde_json::from_str(&json)?),
+            None => Ok(UserSettings::default()),
+        }
+    }
+
+    pub fn save_settings(&self, settings: &UserSettings) -> HareadResult<()> {
+        let conn = self.lock_conn()?;
+        let json = serde_json::to_string(settings)?;
+        conn.execute(
+            r#"
+            INSERT INTO kv_settings (key, value_json, updated_at)
+            VALUES ('user_settings', ?1, ?2)
+            ON CONFLICT(key) DO UPDATE SET
+                value_json = excluded.value_json,
+                updated_at = excluded.updated_at
+            "#,
+            params![json, settings.updated_at.to_rfc3339()],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+}
+
+fn parse_dt(raw: String) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(&raw)
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|_| Utc::now())
+}
+
+fn map_book_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
+    let format_str: String = row.get("format")?;
+    let layout_str: String = row.get("layout")?;
+    let added_at_str: String = row.get("added_at")?;
+    let last_opened_str: Option<String> = row.get("last_opened_at")?;
+    let updated_at_str: String = row.get("updated_at")?;
+    let deleted_at_str: Option<String> = row.get("deleted_at")?;
+
+    Ok(Book {
+        id: row.get("id")?,
+        user_id: row.get("user_id")?,
+        title: row.get("title")?,
+        author: row.get("author")?,
+        description: row.get("description")?,
+        md5: row.get("md5")?,
+        partial_md5: row.get("partial_md5")?,
+        format: BookFormat::from_extension(&format_str).unwrap_or(BookFormat::Epub),
+        publisher: row.get("publisher")?,
+        file_size: row.get("file_size")?,
+        page_count: row.get("page_count")?,
+        local_path: row.get("local_path")?,
+        remote_object_key: row.get("remote_object_key")?,
+        cover_hash: row.get("cover_hash")?,
+        cover_url: row.get("cover_url")?,
+        cover_public_id: row.get("cover_public_id")?,
+        charset: row.get("charset")?,
+        published_at: row.get("published_at")?,
+        identifier: row.get("identifier")?,
+        language: row.get("language")?,
+        subject: row.get("subject")?,
+        rights: row.get("rights")?,
+        isbn: row.get("isbn")?,
+        layout: if layout_str == "fixed" {
+            LayoutMode::Fixed
+        } else {
+            LayoutMode::Reflowable
+        },
+        is_favorite: row.get::<_, i32>("is_favorite")? != 0,
+        is_pinned: row.get::<_, i32>("is_pinned")? != 0,
+        added_at: parse_dt(added_at_str),
+        last_opened_at: last_opened_str.map(parse_dt),
+        updated_at: parse_dt(updated_at_str),
+        deleted_at: deleted_at_str.map(parse_dt),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn migrates_and_performs_fts5_book_search() {
+        let dir = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
+
+        let mut book = Book::new(
+            "The Rust Programming Language",
+            "Steve Klabnik",
+            "abc123",
+            BookFormat::Epub,
+        );
+        book.description = Some("Official guide to systems programming in Rust".to_string());
+        book.cover_url =
+            Some("https://res.cloudinary.com/demo/image/upload/haread/sample.webp".to_string());
+        storage.upsert_book(&book).unwrap();
+
+        let all = storage.list_books(false).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].title, "The Rust Programming Language");
+        assert!(all[0].cover_url.is_some());
+
+        let found = storage.search_books_fts("Rust systems").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, book.id);
+
+        let missing = storage.search_books_fts("Haskell").unwrap();
+        assert!(missing.is_empty());
+    }
+
+    #[test]
+    fn persists_and_loads_user_settings() {
+        let dir = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
+
+        let mut settings = UserSettings::default();
+        settings.typography.font_size_px = 21.0;
+        storage.save_settings(&settings).unwrap();
+
+        let loaded = storage.get_settings().unwrap();
+        assert_eq!(loaded.typography.font_size_px, 21.0);
+    }
+}

@@ -1,0 +1,5 @@
+# Put Cargo build artifacts outside OneDrive and in a space-free path:
+# 1. Prevents MinGW `windres` space-in-path errors on Windows (`Hary Capri`).
+# 2. Prevents multi-GB Rust build artifacts from syncing to OneDrive.
+[build]
+target-dir = "C:/Users/Public/haread-target"

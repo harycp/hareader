@@ -1,0 +1,241 @@
+# AGENTS.md — Engineering & Architecture Guide for `haread`
+
+This document defines the authoritative architecture, Clean Architecture boundaries, invariants, security rules, build commands, and coding conventions for **haread**. Read the relevant sections before modifying any crate, backend vertical slice, UI module, database migration, or IPC boundary.
+
+---
+
+## 1. Hard Rules (Non-Negotiable)
+
+1. **Never Auto-Commit or Push**: Never run `git commit`, `git push`, or destructive git commands unless explicitly instructed by the user. Present changes and verification results so the user controls git history.
+2. **Strict Brand Hygiene**: This repository is exclusively **haread**. Do not introduce third-party reader/editor brand names in identifiers, CSS variables, theme enums, comments, filenames, or UI copy. All theme tokens use the `--hr-*` prefix and `.font-mono-hr` utility class.
+3. **Zero Secrets in Client Binaries**: Never embed database credentials (`DATABASE_URL`), JWT signing keys, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDINARY_API_SECRET`, or `R2_SECRET_ACCESS_KEY` inside `apps/desktop` or `apps/ui`. All privileged cloud operations execute exclusively in `crates/haread-server` (Gateway Mode) and wrap secrets in `secrecy::SecretString`.
+4. **Strict Clean Architecture Boundaries (`crates/haread-server`)**: Layer rules are enforced automatically by `crates/haread-server/tests/architecture_boundaries.rs`. Never bypass them (see Section 4).
+5. **No Direct DB/FS Access from WebView**: `apps/ui` must never touch SQLite or the local filesystem directly. All persistence, indexing, and file streaming go through typed Tauri IPC commands (`apps/desktop/src/lib.rs`) and the `haread://` custom protocol.
+6. **Vault Path Containment**: Any filesystem operation on user books, covers, fonts, or snapshots must pass through `haread_storage::LocalVault::validate_child_path` to prevent path traversal outside the vault root.
+7. **Search Before Creating**: Check existing crates, vertical slices, models, and hooks before adding new modules or utility files.
+
+---
+
+## 2. Commands & Verification Matrix
+
+Run all Rust commands from the workspace root (`haread/`) and UI commands from `haread/apps/ui/` (or via root `package.json` scripts).
+
+```bash
+# --- Rust Workspace ---
+cargo fmt --all -- --check                              # Enforce rustfmt.toml (max_width=100, reorder_imports)
+cargo check --workspace                                 # Type-check all 7 crates (including Tauri desktop host)
+cargo test --workspace --exclude haread-desktop         # Unit tests + Clean Architecture boundary & HTTP contract tests
+cargo clippy --workspace --exclude haread-desktop --all-targets  # Strict lint checks (clippy.toml)
+cargo run -p haread-server --bin api                    # Run the local Rust API Gateway (default 127.0.0.1:8787)
+
+# --- Frontend UI (apps/ui) ---
+pnpm --dir apps/ui install                              # Install frontend dependencies (pnpm-workspace.yaml allowBuilds)
+pnpm --dir apps/ui typecheck                            # TypeScript strict check (tsc --noEmit)
+pnpm --dir apps/ui build                                # Production bundle (tsc + vite build -> apps/ui/dist)
+pnpm --dir apps/ui dev                                  # Vite dev server on http://127.0.0.1:1420
+
+# --- Desktop App (Tauri v2) ---
+pnpm --dir apps/ui tauri dev                            # Launch desktop app with HMR
+pnpm --dir apps/ui tauri build                          # Build release desktop installers
+```
+
+### Workspace Quality Configs
+
+- **`rustfmt.toml`**: `edition = "2024"`, `max_width = 100`, `reorder_imports = true`, `use_field_init_shorthand = true`.
+- **`clippy.toml`**: `cognitive-complexity-threshold = 25`, `too-many-arguments-threshold = 7`.
+- **`deny.toml`**: Supply-chain license, advisory, and duplicate crate policy (`cargo deny check`).
+- **`.cargo/config.toml`**: Sets `target-dir = "C:/Users/Public/haread-target"` so MinGW `windres` never fails on spaces in user profile paths and multi-GB build artifacts stay outside cloud-synced folders.
+- **`apps/desktop/Cargo.toml`**: Uses `crate-type = ["rlib"]` during desktop development to avoid slow Windows GNU `staticlib`/`cdylib` link times. Re-enable `["staticlib", "cdylib", "rlib"]` when building mobile targets (Phase 6 Android).
+
+---
+
+## 3. Workspace Architecture
+
+`haread` follows a **Rust-First Dual-Layer Architecture**: ~85% of application logic (parsing, archive streaming, PDF rendering, SQLite FTS5 indexing, delta sync, authentication, and networking) resides in platform-agnostic Rust crates shared between Desktop (current focus) and Android (Phase 6 via Tauri v2 Mobile).
+
+```text
+haread/
+├── Cargo.toml                      # Rust Cargo Workspace root (edition 2024, uuid v4+v7, release profile)
+├── rustfmt.toml                    # Code formatting rules
+├── clippy.toml                     # Cognitive complexity & function signature lint thresholds
+├── deny.toml                       # Dependency security & license audit config
+├── .cargo/config.toml              # Space-free target-dir outside synced directories
+├── .env.example                    # Complete server & client env contract
+├── database/
+│   └── migrations/
+│       └── 001_initial_schema.sql  # Standard PostgreSQL schema (Manual Auth + Sync + Cloudinary + R2)
+├── crates/
+│   ├── haread-models/              # Pure domain structs, BookFormat, CFI/Progress, Auth & Sync DTOs, HareadError
+│   ├── haread-formats/             # Unified BookDocument trait, magic-byte detector, Tier 1–3 format engines
+│   ├── haread-storage/             # Single SQLite DB (WAL + FTS5), migrations, LocalVault, thumbnails, snapshots
+│   ├── haread-sync/                # Offline-first DeltaSyncEngine, conflict resolution, RemoteObjectStore (R2/WebDAV)
+│   ├── haread-services/            # Client-side HareadApiClient (ApiEnvelope) & BYO AI OpenAI-compatible presets
+│   └── haread-server/              # Clean Architecture Axum Gateway API (bin: api)
+├── apps/
+│   ├── desktop/                    # Tauri v2 host (IPC commands, haread:// protocol, capabilities, icons)
+│   └── ui/                         # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
+└── docs/
+    └── INFRASTRUCTURE_SETUP.md     # Free-tier deployment & credentials setup guide
+```
+
+### Crate Dependency Boundaries
+
+- `haread-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
+- `haread-formats`: Depends on `haread-models` + pure format/archive parsers. Remains UI-agnostic and compiles cleanly on Desktop and Android.
+- `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`). Owns all SQLite schema migrations, FTS5 sync updates, and `LocalVault` filesystem safety.
+- `haread-sync`: Depends on `haread-models` (+ `haread-storage` & `reqwest` when sync orchestration is wired). Never embeds vendor-specific auth SDKs.
+- `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>`) and user-configured BYO AI endpoints.
+- `haread-server`: Standalone Clean Architecture server binary (`api`) and library crate. Never imported by `apps/desktop`.
+
+---
+
+## 4. Backend Clean Architecture (`crates/haread-server`)
+
+`crates/haread-server` implements **Clean Architecture + Hexagonal Ports & Adapters** with vertical feature slices:
+
+```text
+crates/haread-server/
+├── src/
+│   ├── bin/api.rs                  # Binary entrypoint: dotenvy, JSON tracing, graceful Ctrl+C/SIGTERM shutdown
+│   ├── lib.rs                      # AppState + build_router() with CORS, Trace, CatchPanic, CorrelationId
+│   ├── config/mod.rs               # Typed AppConfig with secrecy::SecretString
+│   ├── domain/                     # Pure entities & camelCase DTOs (auth, mail, media, system)
+│   ├── modules/                    # Vertical feature slices (auth, mail, media, system)
+│   │   └── <feature>/
+│   │       ├── mod.rs
+│   │       ├── ports.rs            # Persistence/service port traits
+│   │       ├── handler/            # Thin Axum HTTP routers & extractors (calls usecase/ only)
+│   │       ├── usecase/            # Pure business orchestration (unit-testable with mock ports)
+│   │       └── repository/         # PostgreSQL adapters implementing ports.rs
+│   └── pkg/                        # Shared infrastructure primitives
+│       ├── cache/                  # CachePort + HybridCache (Moka L1 + Upstash Redis REST L2)
+│       ├── constants/              # Timeouts, rate-limit caps, headers, defaults
+│       ├── error/                  # AppError, AppResult, ResponseCode, SuccessReason, ErrorReason, FieldViolation
+│       ├── mailer/                 # MailerPort + AppMailer (Gmail SMTP lettre / Console dev adapter)
+│       ├── middleware/             # correlation_id (tokio::task_local! UUIDv7) + auth_guard (Bearer JWT)
+│       ├── response/               # Unified ApiResponse<T> envelope + IntoResponse for ApiResponse & AppError
+│       ├── security/               # Argon2id password hashing, HS256 JWT, 6-digit OTP + SHA-256
+│       └── storage/                # CoverStoragePort + CloudinaryClient (SHA-256 signing & constant-time verify)
+└── tests/
+    └── architecture_boundaries.rs  # Automated static layer-violation scanner + HTTP envelope contract tests
+```
+
+### Enforced Layer Boundary Rules
+
+1. `domain/` must **NEVER** import `axum`, `tower`, `hyper`, `http::`, `sqlx`, `redis`, `reqwest`, or `crate::modules`.
+2. `pkg/error/` must **NEVER** import `axum`, `sqlx`, or `redis` (`IntoResponse` lives exclusively in `pkg/response/`).
+3. `modules/*/usecase/` must **NEVER** import `axum`, `tower`, `hyper`, `http::`, `sqlx`, `redis`, or `::handler`.
+4. `modules/*/handler/` must **NEVER** import `sqlx`, `redis`, or `::repository` (must call `usecase/`).
+5. `modules/*/repository/` must **NEVER** import `axum`, `tower`, `hyper`, `::handler`, or `::usecase`.
+
+### Unified HTTP Envelope & Tracing Contract
+
+Every JSON response from `haread-server` uses camelCase `ApiResponse<T>` and echoes `X-Correlation-ID` (sanitized inbound or newly generated `Uuid::now_v7()`):
+
+```json
+{
+  "success": true,
+  "code": 200,
+  "status": "OK",
+  "message": "Layanan haread aktif",
+  "correlationId": "0195...",
+  "data": { "...": "..." },
+  "meta": null,
+  "errors": null
+}
+```
+
+### Rust Coding Standards
+
+- Begin every module with a concise `//!` doc comment explaining its boundary and purpose.
+- Annotate pure constructors and getters with `#[must_use]`.
+- Wrap all secrets (`DATABASE_URL`, JWT secrets, SMTP password, Upstash token, Cloudinary API secret) in `secrecy::SecretString`.
+- Use `Uuid::now_v7()` for time-ordered primary IDs and correlation IDs.
+- Never serialize `AppError::internal_source` to HTTP clients; log it server-side with `correlation_id`.
+
+---
+
+## 5. Book Format & Rendering Pipeline
+
+### 5.1 Unified `BookDocument` Contract (`crates/haread-formats/src/lib.rs`)
+
+Every supported format implements `BookDocument: Send + Sync`:
+
+- **Format Detection** (`detector.rs`): Always inspect file magic bytes first (`%PDF-`, `AT&TFORM`, `ITSF`, `0xDE9A9B89`, `{\rtf`, `Rar!`, `7z`, `BOOKMOBI`/`TEXtREAd`), then fall back to extension for ZIP-container formats (`epub`, `cbz`, `docx`, `xps`, `ofd`, `pptx`, `hdz`) and text formats (`txt`, `md`, `html`, `fb2`).
+- **Two Rendering Paths**:
+  1. **Reflowable (`LayoutMode::Reflowable`)**: Rust extracts, normalizes, and sanitizes section XHTML/HTML, rewriting relative resource paths to `haread://book/<book_id>/asset/<path>`. The WebView lays out content via CSS multi-column (`single`, `double`), vertical scroll (`scroll`), `direction: rtl`, or `writing-mode: vertical-rl`.
+  2. **Fixed-Layout (`LayoutMode::Fixed`)**: PDF, Comic archives (`cbz`/`cbr`/`cbt`/`cb7`), DjVu, XPS, OFD, PPTX, and pre-paginated EPUB/MOBI/UMD render on-demand page bitmaps/SVGs + normalized text bounding boxes streamed over `haread://book/<book_id>/page/<index>`.
+
+### 5.2 Custom Protocol `haread://` (`apps/desktop/src/lib.rs`)
+
+- Replaces full-file `ArrayBuffer` loads and browser `Blob URL` churn with zero-copy streaming directly from open archive/file handles in Rust.
+- Planned route namespace:
+  - `haread://book/<book_id>/section/<index>` — Normalized HTML payload for reflowable chapter
+  - `haread://book/<book_id>/asset/<relative_path>` — Streaming images, fonts, stylesheets
+  - `haread://book/<book_id>/page/<index>?scale=<f32>` — Fixed-layout rendered page
+  - `haread://cover/<book_id>` — Local cached WebP cover thumbnail
+
+### 5.3 Highlighting & Anti-Drift Text Offset Invariant
+
+When building reader highlights, notes, inline translations, text replacement rules, or hyphenation in `apps/ui`:
+
+- **Never insert synthetic characters into document `TextNode`s.** All decorative badges (note icons, ruby/translation overlays, soft hyphens, regex text-rule replacements) must render via CSS `::before`/`::after` or the **CSS Custom Highlight API** (`CSS.highlights` + `StaticRange`) so character offsets and EPUB CFI ranges remain stable across reloads and cross-device sync.
+
+---
+
+## 6. Adding IPC Commands (`apps/desktop` ↔ `apps/ui`)
+
+Every new IPC command requires synchronized updates in **all three places**:
+
+1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]`.
+   - Validate all user-supplied IDs, queries, and paths before invoking storage/format engines.
+   - Return `Result<T, String>` (mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files).
+2. **Capabilities** in `apps/desktop/capabilities/default.json` if the command requires additional Tauri plugin permissions.
+3. **Typed TypeScript wrapper** in `apps/ui/src/lib/tauri.ts` with a safe browser-preview fallback (`isTauriRuntime()`).
+
+---
+
+## 7. Frontend UI & State Conventions (`apps/ui`)
+
+- **Design Tokens (`apps/ui/src/styles/haread-theme.css`)**:
+  - Three built-in themes controlled via `<html data-theme="...">`: `obsidian_dark` (default), `paper_light`, `warm_sepia`.
+  - Always reference `var(--hr-bg)`, `var(--hr-surface)`, `var(--hr-elevated)`, `var(--hr-border)`, `var(--hr-text)`, `var(--hr-text-muted)`, `var(--hr-accent)`, etc. Never hardcode hex colors inside components except for user-customizable highlight palettes.
+- **Zustand Store (`apps/ui/src/store/useHareadStore.ts`)**:
+  - Use granular field selectors in components (e.g., `const books = useHareadStore((s) => s.books);`) to avoid unnecessary re-renders during reading/scrolling.
+  - Keep non-UI business logic (parsing, hashing, encryption, SQL queries) in Rust, not in Zustand actions.
+- **TypeScript Strictness**:
+  - `strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`. Avoid `any`; define explicit interfaces mirroring Rust Serde models in `haread-models`.
+- **Event Throttling**:
+  - High-frequency reader DOM events (`scroll`, `mousemove`, `resize`, `selectionchange`) must be throttled/debounced and guarded with refs so progress saves and viewport measurements do not trigger redundant React renders or SQLite writes.
+
+---
+
+## 8. Database, Manual Auth & Free-Tier Cloud Boundaries
+
+| Layer                     | Implementation                                                                                | Location                                                                    |
+| ------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| **Local DB**              | Single SQLite file (`haread.db`, WAL mode) + FTS5 (`books_fts`, `notes_fts`)                  | `crates/haread-storage/src/migrations.rs`                                   |
+| **Cloud DB**              | Standard PostgreSQL schema (`users`, `auth_sessions`, `auth_otps`, library & sync tables)     | `database/migrations/001_initial_schema.sql`                                |
+| **Authentication**        | Manual Argon2id password hashing + HS256 JWT + 6-digit email OTP                              | `crates/haread-server/src/pkg/security/` & `src/modules/auth/`              |
+| **Email**                 | Gmail SMTP via `lettre` (`MailerPort` + `ConsoleMailer` dev adapter)                          | `crates/haread-server/src/pkg/mailer/` & `src/modules/mail/`                |
+| **Cache & Rate Limit**    | Two-tier `HybridCache` (`moka` L1 + Upstash Redis REST L2)                                    | `crates/haread-server/src/pkg/cache/`                                       |
+| **Cover / Media Storage** | Cloudinary (SHA-256 deterministic signed uploads & constant-time verify)                      | `crates/haread-server/src/pkg/storage/cloudinary.rs` & `src/modules/media/` |
+| **Book Binary Storage**   | Local Vault (default) + Cloudflare R2 (presigned S3-compatible, 10GB free, 0 egress) / WebDAV | `crates/haread-sync/src/lib.rs`                                             |
+
+### Sync Schema Invariant
+
+Every synced entity table (SQLite and PostgreSQL) must carry:
+
+- `id` (UUID string)
+- `updated_at` (RFC 3339 / `TIMESTAMPTZ` UTC)
+- `deleted_at` (nullable tombstone for soft-delete delta propagation)
+
+When altering any synced column in `crates/haread-storage/src/migrations.rs`, update `database/migrations/` and `crates/haread-models` in the same change.
+
+---
+
+## 9. Logging, Privacy & Security Hygiene
+
+- Never log passwords, JWTs, refresh tokens, SMTP app passwords, API keys, or full user filesystem paths at `info` level.
+- Sanitize all HTML extracted from untrusted EPUB/HTML/MHTML/CHM/FB2 books before rendering inside reader views (`sandbox` attribute, strip `<script>` unless explicitly permitted).
+- Verify SHA-256 checksums (`script_sha256`) before executing any user-installed plugin inside an isolated sandbox.

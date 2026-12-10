@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   haread Design System — High-Precision Reading Workspace Themes
+   ============================================================================ */
+
+:root,
+[data-theme="obsidian_dark"] {
+  --hr-bg: #1e2026;
+  --hr-surface: #252830;
+  --hr-elevated: #2d313b;
+  --hr-tab-bar: #1a1c21;
+  --hr-active-tab: #252830;
+  --hr-hover: #323743;
+  --hr-selected: rgba(116, 173, 232, 0.14);
+  --hr-border: #323641;
+  --hr-border-subtle: #292d36;
+  --hr-text: #dce0e5;
+  --hr-text-muted: #8b919e;
+  --hr-text-faint: #5f6674;
+  --hr-accent: #74ade8;
+  --hr-accent-hover: #89bcf0;
+  --hr-amber: #e5c07b;
+  --hr-green: #98c379;
+  --hr-red: #e06c75;
+  --hr-purple: #c678dd;
+  --hr-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="paper_light"] {
+  --hr-bg: #fafafa;
+  --hr-surface: #f2f3f5;
+  --hr-elevated: #ffffff;
+  --hr-tab-bar: #ebebee;
+  --hr-active-tab: #fafafa;
+  --hr-hover: #e5e7ec;
+  --hr-selected: rgba(92, 120, 226, 0.12);
+  --hr-border: #dadde3;
+  --hr-border-subtle: #e5e7ec;
+  --hr-text: #242529;
+  --hr-text-muted: #5f6572;
+  --hr-text-faint: #9298a5;
+  --hr-accent: #5c78e2;
+  --hr-accent-hover: #4965d4;
+  --hr-amber: #c18401;
+  --hr-green: #50a14f;
+  --hr-red: #e45649;
+  --hr-purple: #a626a4;
+  --hr-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+[data-theme="warm_sepia"] {
+  --hr-bg: #f4efe6;
+  --hr-surface: #ece5d8;
+  --hr-elevated: #faf6ef;
+  --hr-tab-bar: #e4dccd;
+  --hr-active-tab: #f4efe6;
+  --hr-hover: #dfd6c4;
+  --hr-selected: rgba(155, 108, 57, 0.14);
+  --hr-border: #d5cab7;
+  --hr-border-subtle: #e1d7c6;
+  --hr-text: #322a22;
+  --hr-text-muted: #6e6052;
+  --hr-text-faint: #9a8b7b;
+  --hr-accent: #9b6c39;
+  --hr-accent-hover: #83592c;
+  --hr-amber: #b07c2e;
+  --hr-green: #4e7c50;
+  --hr-red: #b94a48;
+  --hr-purple: #87558b;
+  --hr-shadow: 0 12px 32px rgba(50, 42, 34, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--hr-bg);
+  color: var(--hr-text);
+  font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-hr {
+  font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+}
+
+/* Slim workspace scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--hr-border);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--hr-text-faint);
+}

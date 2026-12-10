@@ -1,0 +1,27 @@
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock
+
+# Node / Frontend
+node_modules/
+dist/
+apps/ui/dist/
+.pnpm-store/
+
+# Tauri
+apps/desktop/target/
+apps/desktop/gen/
+
+# Env & Local Secrets
+.env
+.env.local
+.env.*.local
+supabase/.temp/
+
+# Local Databases & Vault
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+Thumbs.db

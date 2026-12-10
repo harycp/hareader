@@ -1,0 +1,10 @@
+[package]
+name = "haread-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+haread-models.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
