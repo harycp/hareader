@@ -9,6 +9,7 @@ use std::{
 use haread_models::{HareadError, HareadResult};
 
 const COVER_EXTENSIONS: [&str; 5] = ["webp", "jpg", "jpeg", "png", "gif"];
+const FONT_EXTENSIONS: [&str; 4] = ["ttf", "otf", "woff", "woff2"];
 
 /// Manages the local filesystem vault for books, covers, fonts, dictionaries, and snapshots.
 #[derive(Debug, Clone)]
@@ -60,6 +61,11 @@ impl LocalVault {
     #[must_use]
     pub fn snapshots_dir(&self) -> PathBuf {
         self.root.join("snapshots")
+    }
+
+    #[must_use]
+    pub fn cache_dir(&self) -> PathBuf {
+        self.root.join("cache")
     }
 
     pub fn validate_child_path(&self, candidate: &Path) -> HareadResult<PathBuf> {
@@ -124,6 +130,47 @@ impl LocalVault {
         None
     }
 
+    /// Copies a validated local font (`.ttf`/`.otf`/`.woff`/`.woff2`) into `vault/fonts/`.
+    pub fn save_font_file(&self, file_name: &str, source: &Path) -> HareadResult<PathBuf> {
+        validate_safe_filename(file_name)?;
+        let ext = Path::new(file_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !FONT_EXTENSIONS.contains(&ext.as_str()) {
+            return Err(HareadError::UnsupportedFormat(format!(
+                "Format font tidak didukung: .{ext} (mendukung ttf, otf, woff, woff2)"
+            )));
+        }
+        let target = self.fonts_dir().join(file_name);
+        fs::copy(source, &target).map_err(|e| HareadError::IoError(e.to_string()))?;
+        self.validate_child_path(&target)
+    }
+
+    /// Locates a registered custom font file safely inside `vault/fonts/`.
+    #[must_use]
+    pub fn find_font_file(&self, file_name: &str) -> Option<PathBuf> {
+        if validate_safe_filename(file_name).is_err() {
+            return None;
+        }
+        let candidate = self.fonts_dir().join(file_name);
+        if candidate.is_file()
+            && let Ok(safe) = self.validate_child_path(&candidate)
+        {
+            return Some(safe);
+        }
+        None
+    }
+
+    /// Removes a registered custom font file safely from `vault/fonts/`.
+    pub fn remove_font_file(&self, file_name: &str) -> HareadResult<()> {
+        if let Some(safe) = self.find_font_file(file_name) {
+            let _ = fs::remove_file(safe);
+        }
+        Ok(())
+    }
+
     /// Permanently deletes book file and local cover from the vault after containment checks.
     pub fn remove_book_files(&self, book_id: &str, local_path: Option<&str>) -> HareadResult<()> {
         if let Some(p) = local_path {
@@ -150,6 +197,23 @@ fn validate_safe_id(id: &str) -> HareadResult<()> {
     if !valid {
         return Err(HareadError::Unauthorized(
             "ID buku mengandung karakter tidak valid".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_safe_filename(name: &str) -> HareadResult<()> {
+    let valid = !name.is_empty()
+        && name.len() <= 180
+        && !name.contains("..")
+        && !name.contains('/')
+        && !name.contains('\\')
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'));
+    if !valid {
+        return Err(HareadError::Unauthorized(
+            "Nama berkas mengandung karakter tidak aman".to_string(),
         ));
     }
     Ok(())

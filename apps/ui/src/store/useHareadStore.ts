@@ -4,6 +4,7 @@ import {
   type AppInfo,
   type AppTheme,
   type Book,
+  type CustomFont,
   DEFAULT_USER_SETTINGS,
   type OpenedBookSession,
   type ReaderTypography,
@@ -15,15 +16,18 @@ import {
   createShelf,
   deleteBook,
   deleteShelf,
+  exportBookHdz,
   getAppInfo,
   getSettings,
   importBookPaths,
   listAllProgress,
   listBooks,
+  listCustomFonts,
   listDeletedBooks,
   listFreeAiPresets,
   listShelfBooks,
   listShelves,
+  markBookStatus,
   openBook,
   pickAndImportBooks,
   removeBookFromShelf,
@@ -45,15 +49,25 @@ export type NavSection =
   | "settings"
   | "trash";
 
+export interface PendingJumpTarget {
+  chapterIndex: number;
+  page?: number;
+  noteId?: string;
+  xpath?: string | null;
+  nonce: number;
+}
+
 export interface OpenBookTab {
   bookId: string;
   session: OpenedBookSession;
   currentSection: number;
+  pendingJump?: PendingJumpTarget | null;
 }
 
 interface HareadState {
   theme: AppTheme;
   settings: UserSettings;
+  customFonts: CustomFont[];
   activeNav: NavSection;
   activeShelfId: string | null;
   sidebarOpen: boolean;
@@ -76,6 +90,9 @@ interface HareadState {
   setTheme: (theme: AppTheme) => void;
   cycleTheme: () => void;
   updateTypography: (patch: Partial<ReaderTypography>) => void;
+  updateSettings: (patch: Partial<UserSettings>) => void;
+  addGlobalNoteTag: (tag: string) => void;
+  refreshCustomFonts: () => Promise<void>;
   setActiveNav: (nav: NavSection) => void;
   selectShelf: (shelfId: string | null) => Promise<void>;
   toggleSidebar: () => void;
@@ -90,12 +107,27 @@ interface HareadState {
   importViaDialog: () => Promise<void>;
   importPaths: (paths: string[]) => Promise<void>;
   openBookInTab: (bookId: string) => Promise<void>;
+  openBookAtLocation: (
+    bookId: string,
+    target: {
+      chapterIndex: number;
+      page?: number;
+      noteId?: string;
+      xpath?: string | null;
+    },
+  ) => Promise<void>;
+  clearPendingJump: (bookId: string) => void;
   closeBookTab: (bookId: string) => Promise<void>;
   setTabSection: (bookId: string, sectionIndex: number) => void;
   persistProgress: (progress: ReadingProgress) => Promise<void>;
 
   toggleFavorite: (book: Book) => Promise<void>;
   togglePinned: (book: Book) => Promise<void>;
+  setBookReadStatus: (
+    bookId: string,
+    status: "unread" | "finished",
+  ) => Promise<void>;
+  exportHdzPackage: (bookId: string) => Promise<void>;
   moveToTrash: (bookId: string) => Promise<void>;
   restoreFromTrash: (bookId: string) => Promise<void>;
   deletePermanently: (bookId: string) => Promise<void>;
@@ -126,6 +158,7 @@ function indexProgress(
 export const useHareadStore = create<HareadState>((set, get) => ({
   theme: "obsidian_dark",
   settings: DEFAULT_USER_SETTINGS,
+  customFonts: [],
   activeNav: "all",
   activeShelfId: null,
   sidebarOpen: true,
@@ -175,6 +208,36 @@ export const useHareadStore = create<HareadState>((set, get) => ({
     void saveSettings(nextSettings);
   },
 
+  updateSettings: (patch) => {
+    const cur = get().settings;
+    const nextSettings: UserSettings = {
+      ...cur,
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+    set({ settings: nextSettings });
+    void saveSettings(nextSettings);
+  },
+
+  addGlobalNoteTag: (tag) => {
+    const clean = tag.trim();
+    if (!clean) return;
+    const cur = get().settings;
+    if (cur.note_tags.includes(clean)) return;
+    const nextSettings: UserSettings = {
+      ...cur,
+      note_tags: [...cur.note_tags, clean],
+      updated_at: new Date().toISOString(),
+    };
+    set({ settings: nextSettings });
+    void saveSettings(nextSettings);
+  },
+
+  refreshCustomFonts: async () => {
+    const customFonts = await listCustomFonts();
+    set({ customFonts });
+  },
+
   setActiveNav: (activeNav) => {
     set({ activeNav, activeShelfId: null, activeTabId: "library" });
     if (activeNav === "trash") {
@@ -218,6 +281,7 @@ export const useHareadStore = create<HareadState>((set, get) => ({
         progressList,
         loadedSettings,
         aiPresets,
+        customFonts,
       ] = await Promise.all([
         getAppInfo(),
         listBooks(false),
@@ -226,6 +290,7 @@ export const useHareadStore = create<HareadState>((set, get) => ({
         listAllProgress(),
         getSettings(),
         listFreeAiPresets(),
+        listCustomFonts(),
       ]);
       const theme = normalizeTheme(loadedSettings.theme);
       document.documentElement.setAttribute("data-theme", theme);
@@ -238,6 +303,7 @@ export const useHareadStore = create<HareadState>((set, get) => ({
         settings: { ...loadedSettings, theme },
         theme,
         aiPresets,
+        customFonts,
         loading: false,
       });
     } catch {
@@ -318,6 +384,7 @@ export const useHareadStore = create<HareadState>((set, get) => ({
         bookId,
         session,
         currentSection: initialSection,
+        pendingJump: null,
       };
       set((s) => ({
         openTabs: [...s.openTabs, nextTab],
@@ -330,6 +397,34 @@ export const useHareadStore = create<HareadState>((set, get) => ({
     } catch (err) {
       set({ statusMessage: `Gagal membuka buku: ${String(err)}` });
     }
+  },
+
+  openBookAtLocation: async (bookId, target) => {
+    await get().openBookInTab(bookId);
+    const jump: PendingJumpTarget = {
+      ...target,
+      nonce: Date.now(),
+    };
+    set((s) => ({
+      activeTabId: bookId,
+      openTabs: s.openTabs.map((t) =>
+        t.bookId === bookId
+          ? {
+              ...t,
+              currentSection: Math.max(0, target.chapterIndex),
+              pendingJump: jump,
+            }
+          : t,
+      ),
+    }));
+  },
+
+  clearPendingJump: (bookId) => {
+    set((s) => ({
+      openTabs: s.openTabs.map((t) =>
+        t.bookId === bookId ? { ...t, pendingJump: null } : t,
+      ),
+    }));
   },
 
   closeBookTab: async (bookId) => {
@@ -370,6 +465,28 @@ export const useHareadStore = create<HareadState>((set, get) => ({
   togglePinned: async (book) => {
     await toggleBookPinned(book.id, !book.is_pinned);
     await get().refreshLibrary();
+  },
+
+  setBookReadStatus: async (bookId, status) => {
+    await markBookStatus(bookId, status);
+    await get().refreshLibrary();
+    set({
+      statusMessage:
+        status === "finished"
+          ? "Buku ditandai selesai (100%)."
+          : "Status buku direset ke belum dibaca.",
+    });
+  },
+
+  exportHdzPackage: async (bookId) => {
+    try {
+      const saved = await exportBookHdz(bookId);
+      if (saved) {
+        set({ statusMessage: "Paket buku portabel .hdz berhasil diekspor." });
+      }
+    } catch (err) {
+      set({ statusMessage: `Gagal ekspor .hdz: ${String(err)}` });
+    }
   },
 
   moveToTrash: async (bookId) => {

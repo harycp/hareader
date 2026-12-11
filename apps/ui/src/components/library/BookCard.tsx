@@ -1,7 +1,9 @@
 import { useState } from "react";
 import {
   BookOpen,
+  CheckCircle2,
   FolderPlus,
+  Package,
   Pin,
   RotateCcw,
   Star,
@@ -24,6 +26,8 @@ interface BookCardProps {
   onOpen: (bookId: string) => void;
   onToggleFavorite: (book: Book) => void;
   onTogglePinned: (book: Book) => void;
+  onToggleFinished?: (bookId: string, currentlyFinished: boolean) => void;
+  onExportHdz?: (bookId: string) => void;
   onMoveToTrash: (bookId: string) => void;
   onRestore?: (bookId: string) => void;
   onDeletePermanent?: (bookId: string) => void;
@@ -47,6 +51,8 @@ export function BookCard({
   onOpen,
   onToggleFavorite,
   onTogglePinned,
+  onToggleFinished,
+  onExportHdz,
   onMoveToTrash,
   onRestore,
   onDeletePermanent,
@@ -57,8 +63,9 @@ export function BookCard({
 
   const coverUrl = book.cover_hash
     ? buildHareadUrl(protocolOrigin, `cover/${book.id}`)
-    : book.cover_url ?? null;
+    : (book.cover_url ?? null);
   const pct = Math.min(100, Math.max(0, Math.round(progress?.percentage ?? 0)));
+  const isFinished = (progress?.percentage ?? 0) >= 99.5;
 
   if (viewMode === "list") {
     return (
@@ -128,7 +135,9 @@ export function BookCard({
                   className="h-full rounded-full"
                   style={{
                     width: `${pct}%`,
-                    backgroundColor: "var(--hr-accent)",
+                    backgroundColor: isFinished
+                      ? "var(--hr-green)"
+                      : "var(--hr-accent)",
                   }}
                 />
               </div>
@@ -170,6 +179,36 @@ export function BookCard({
             </>
           ) : (
             <div className="flex items-center gap-1">
+              {onToggleFinished && (
+                <button
+                  type="button"
+                  onClick={() => onToggleFinished(book.id, isFinished)}
+                  title={
+                    isFinished
+                      ? "Tandai Belum Dibaca"
+                      : "Tandai Selesai Dibaca (100%)"
+                  }
+                  className="rounded p-1"
+                  style={{
+                    color: isFinished
+                      ? "var(--hr-green)"
+                      : "var(--hr-text-faint)",
+                  }}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {onExportHdz && (
+                <button
+                  type="button"
+                  onClick={() => onExportHdz(book.id)}
+                  title="Ekspor Paket Portabel .hdz"
+                  className="rounded p-1"
+                  style={{ color: "var(--hr-text-faint)" }}
+                >
+                  <Package className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onToggleFavorite(book)}
@@ -281,7 +320,10 @@ export function BookCard({
         {book.is_pinned && (
           <span
             className="absolute top-1.5 right-1.5 rounded p-1"
-            style={{ backgroundColor: "rgba(0,0,0,0.68)", color: "var(--hr-amber)" }}
+            style={{
+              backgroundColor: "rgba(0,0,0,0.68)",
+              color: "var(--hr-amber)",
+            }}
           >
             <Pin className="h-3 w-3" />
           </span>
@@ -290,15 +332,14 @@ export function BookCard({
 
       {/* Progress hairline */}
       {!isTrash && (
-        <div
-          className="h-1 w-full"
-          style={{ backgroundColor: "var(--hr-bg)" }}
-        >
+        <div className="h-1 w-full" style={{ backgroundColor: "var(--hr-bg)" }}>
           <div
             className="h-full transition-all"
             style={{
               width: `${pct}%`,
-              backgroundColor: "var(--hr-accent)",
+              backgroundColor: isFinished
+                ? "var(--hr-green)"
+                : "var(--hr-accent)",
             }}
           />
         </div>
@@ -327,7 +368,9 @@ export function BookCard({
         <div className="mt-2 flex items-center justify-between gap-1">
           <span
             className="font-mono-hr text-[10px]"
-            style={{ color: "var(--hr-text-faint)" }}
+            style={{
+              color: isFinished ? "var(--hr-green)" : "var(--hr-text-faint)",
+            }}
           >
             {isTrash ? formatFileSize(book.file_size) : `${pct}%`}
           </span>
@@ -355,6 +398,32 @@ export function BookCard({
             </div>
           ) : (
             <div className="relative flex items-center gap-0.5">
+              {onToggleFinished && (
+                <button
+                  type="button"
+                  onClick={() => onToggleFinished(book.id, isFinished)}
+                  title={isFinished ? "Tandai Belum Dibaca" : "Tandai Selesai"}
+                  className="rounded p-1"
+                  style={{
+                    color: isFinished
+                      ? "var(--hr-green)"
+                      : "var(--hr-text-faint)",
+                  }}
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                </button>
+              )}
+              {onExportHdz && (
+                <button
+                  type="button"
+                  onClick={() => onExportHdz(book.id)}
+                  title="Ekspor .hdz"
+                  className="rounded p-1"
+                  style={{ color: "var(--hr-text-faint)" }}
+                >
+                  <Package className="h-3 w-3" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onToggleFavorite(book)}

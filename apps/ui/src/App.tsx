@@ -24,8 +24,11 @@ import {
 } from "lucide-react";
 import { CommandPalette } from "./components/command/CommandPalette";
 import { BookCard } from "./components/library/BookCard";
+import { NotesWorkspace } from "./components/library/NotesWorkspace";
+import { SettingsPanel } from "./components/library/SettingsPanel";
+import { StatsDashboard } from "./components/library/StatsDashboard";
 import { ReaderWorkspace } from "./components/reader/ReaderWorkspace";
-import { isTauriRuntime } from "./lib/tauri";
+import { buildHareadUrl, isTauriRuntime } from "./lib/tauri";
 import { type NavSection, useHareadStore } from "./store/useHareadStore";
 
 const SUPPORTED_DROP_EXTENSIONS = new Set([
@@ -43,6 +46,7 @@ const SUPPORTED_DROP_EXTENSIONS = new Set([
   "mhtml",
   "mht",
   "fb2",
+  "hdz",
 ]);
 
 function filterSupportedDropPaths(paths: string[]): string[] {
@@ -85,7 +89,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
 
 const SUPPORTED_TIERS = [
   {
-    tier: "Tier 1 (Phase 1.5 Aktif)",
+    tier: "Tier 1 (Aktif — Native Rust)",
     formats: [
       "EPUB",
       "PDF",
@@ -97,6 +101,7 @@ const SUPPORTED_TIERS = [
       "HTML",
       "MHTML",
       "FB2",
+      "HDZ",
     ],
     color: "var(--hr-green)",
   },
@@ -125,6 +130,7 @@ const SUPPORTED_TIERS = [
 export function App() {
   const theme = useHareadStore((s) => s.theme);
   const settings = useHareadStore((s) => s.settings);
+  const customFonts = useHareadStore((s) => s.customFonts);
   const activeNav = useHareadStore((s) => s.activeNav);
   const activeShelfId = useHareadStore((s) => s.activeShelfId);
   const sidebarOpen = useHareadStore((s) => s.sidebarOpen);
@@ -145,6 +151,10 @@ export function App() {
   const bootstrap = useHareadStore((s) => s.bootstrap);
   const cycleTheme = useHareadStore((s) => s.cycleTheme);
   const setTheme = useHareadStore((s) => s.setTheme);
+  const updateSettings = useHareadStore((s) => s.updateSettings);
+  const addGlobalNoteTag = useHareadStore((s) => s.addGlobalNoteTag);
+  const refreshCustomFonts = useHareadStore((s) => s.refreshCustomFonts);
+  const refreshLibrary = useHareadStore((s) => s.refreshLibrary);
   const setActiveNav = useHareadStore((s) => s.setActiveNav);
   const selectShelf = useHareadStore((s) => s.selectShelf);
   const toggleSidebar = useHareadStore((s) => s.toggleSidebar);
@@ -156,9 +166,12 @@ export function App() {
   const importViaDialog = useHareadStore((s) => s.importViaDialog);
   const importPaths = useHareadStore((s) => s.importPaths);
   const openBookInTab = useHareadStore((s) => s.openBookInTab);
+  const openBookAtLocation = useHareadStore((s) => s.openBookAtLocation);
   const closeBookTab = useHareadStore((s) => s.closeBookTab);
   const toggleFavorite = useHareadStore((s) => s.toggleFavorite);
   const togglePinned = useHareadStore((s) => s.togglePinned);
+  const setBookReadStatus = useHareadStore((s) => s.setBookReadStatus);
+  const exportHdzPackage = useHareadStore((s) => s.exportHdzPackage);
   const moveToTrash = useHareadStore((s) => s.moveToTrash);
   const restoreFromTrash = useHareadStore((s) => s.restoreFromTrash);
   const deletePermanently = useHareadStore((s) => s.deletePermanently);
@@ -195,7 +208,7 @@ export function App() {
             void importPaths(supported);
           } else if (payload.paths.length > 0) {
             setStatusMessage(
-              "Format file tidak didukung. Gunakan EPUB, PDF, CBZ/CBT/CB7, TXT, MD, HTML, MHTML, atau FB2.",
+              "Format file tidak didukung. Gunakan EPUB, PDF, CBZ/CBT/CB7, TXT, MD, HTML, MHTML, FB2, atau HDZ.",
             );
           }
         }
@@ -244,6 +257,29 @@ export function App() {
 
   const protocolOrigin = appInfo?.protocol_origin ?? "http://haread.localhost";
 
+  // Build dynamic @font-face declarations for all imported local fonts
+  const customFontsCss = useMemo(() => {
+    if (customFonts.length === 0) return "";
+    return customFonts
+      .map((f) => {
+        const url = buildHareadUrl(
+          protocolOrigin,
+          `font/${encodeURIComponent(f.file_name)}`,
+        );
+        const fmtHint =
+          f.format === "woff2"
+            ? "woff2"
+            : f.format === "woff"
+              ? "woff"
+              : f.format === "otf"
+                ? "opentype"
+                : "truetype";
+        const safeName = f.family_name.replace(/['"\\]/g, "");
+        return `@font-face { font-family: '${safeName}'; src: url('${url}') format('${fmtHint}'); font-display: swap; }`;
+      })
+      .join("\n");
+  }, [customFonts, protocolOrigin]);
+
   const themeLabel =
     theme === "obsidian_dark"
       ? "Obsidian Dark"
@@ -259,11 +295,31 @@ export function App() {
     setCreatingShelf(false);
   };
 
+  const isBookGridRoute =
+    activeNav === "all" ||
+    activeNav === "recent" ||
+    activeNav === "favorites" ||
+    activeNav === "trash" ||
+    Boolean(activeShelfId);
+
   return (
     <div
       className="relative flex h-full w-full flex-col select-none"
       style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
     >
+      {/* Dynamic Custom Local Fonts & Global User CSS Injection */}
+      {customFontsCss && (
+        <style data-haread-custom-fonts="true">{customFontsCss}</style>
+      )}
+      {settings.custom_app_css && (
+        <style data-haread-app-css="true">{settings.custom_app_css}</style>
+      )}
+      {settings.custom_book_css && (
+        <style data-haread-global-book-css="true">
+          {settings.custom_book_css}
+        </style>
+      )}
+
       {/* Native OS Drag-and-Drop Overlay */}
       {isDraggingFiles && (
         <div
@@ -286,7 +342,7 @@ export function App() {
               className="font-mono-hr text-[11px]"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              EPUB • PDF • CBZ / CBT / CB7 • TXT • MD • HTML / MHTML • FB2
+              EPUB • PDF • CBZ / CBT / CB7 • TXT • MD • HTML / MHTML • FB2 • HDZ
             </div>
           </div>
         </div>
@@ -586,342 +642,301 @@ export function App() {
 
           {/* Main Library Content */}
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <div
-              className="flex h-10 shrink-0 items-center justify-between border-b px-4"
-              style={{ borderColor: "var(--hr-border)" }}
-            >
-              <div className="flex items-center gap-2">
-                <Search
-                  className="h-3.5 w-3.5"
-                  style={{ color: "var(--hr-text-muted)" }}
-                />
-                <input
-                  value={searchQuery}
-                  onChange={(e) => void setSearchQuery(e.target.value)}
-                  placeholder="Cari judul, penulis, ISBN (SQLite FTS5)..."
-                  className="w-72 bg-transparent text-xs outline-none"
-                  style={{ color: "var(--hr-text)" }}
-                />
-              </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("grid")}
-                  className="rounded p-1.5"
-                  style={{
-                    backgroundColor:
-                      viewMode === "grid"
-                        ? "var(--hr-selected)"
-                        : "transparent",
-                    color:
-                      viewMode === "grid"
-                        ? "var(--hr-accent)"
-                        : "var(--hr-text-muted)",
-                  }}
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("list")}
-                  className="rounded p-1.5"
-                  style={{
-                    backgroundColor:
-                      viewMode === "list"
-                        ? "var(--hr-selected)"
-                        : "transparent",
-                    color:
-                      viewMode === "list"
-                        ? "var(--hr-accent)"
-                        : "var(--hr-text-muted)",
-                  }}
-                >
-                  <List className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-6">
-              {activeNav === "sync" ? (
-                <div className="mx-auto max-w-3xl space-y-4">
-                  <h1 className="text-base font-semibold">
-                    haread Cloud & Free-Tier Infrastructure
-                  </h1>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {[
-                      {
-                        title: "Manual Auth (Argon2id + JWT) & PostgreSQL",
-                        desc: "Autentikasi mandiri penuh (users, sessions, OTP) + delta sync metadata buku, highlight, bookmark, progres & statistik.",
-                        status: "database/ Ready",
-                      },
-                      {
-                        title: "Cloudinary (Cover & Media Storage)",
-                        desc: "Upload cover teroptimasi (f_auto, q_auto) menggunakan SHA-256 signed upload dari haread-server tanpa ekspos secret.",
-                        status: "Signed Upload Siap",
-                      },
-                      {
-                        title: "Cloudflare R2 (Book Binary Storage)",
-                        desc: "Penyimpanan file buku biner gratis 10 GB dengan 0 biaya egress, plus dukungan WebDAV & Local Folder.",
-                        status: "R2 Ready",
-                      },
-                      {
-                        title: "Gmail SMTP + Hybrid Moka/Upstash Cache",
-                        desc: "OTP email & Send-to-Kindle via Gmail SMTP (lettre), dilindungi rate-limit & cache L1+L2 Upstash Redis.",
-                        status: "haread-server Ready",
-                      },
-                      {
-                        title: "BYO AI Free Presets (Rust SSE)",
-                        desc: `${aiPresets.length} preset siap pakai: ${aiPresets.map((p) => p.display_name).join(", ")}.`,
-                        status: "Presets Aktif",
-                      },
-                    ].map((card) => (
-                      <div
-                        key={card.title}
-                        className="rounded-md border p-4"
-                        style={{
-                          backgroundColor: "var(--hr-surface)",
-                          borderColor: "var(--hr-border)",
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <h2 className="text-xs font-semibold">
-                            {card.title}
-                          </h2>
-                          <span
-                            className="font-mono-hr rounded px-1.5 py-0.5 text-[10px]"
-                            style={{
-                              backgroundColor: "var(--hr-selected)",
-                              color: "var(--hr-green)",
-                            }}
-                          >
-                            {card.status}
-                          </span>
-                        </div>
-                        <p
-                          className="mt-1.5 text-xs leading-relaxed"
-                          style={{ color: "var(--hr-text-muted)" }}
-                        >
-                          {card.desc}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : activeNav === "settings" ? (
-                <div className="mx-auto max-w-2xl space-y-4">
-                  <h1 className="text-base font-semibold">Pengaturan haread</h1>
-                  <div
-                    className="space-y-3 rounded-md border p-4 text-xs"
-                    style={{
-                      backgroundColor: "var(--hr-surface)",
-                      borderColor: "var(--hr-border)",
-                    }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="font-semibold">Tema Antarmuka</div>
-                        <div style={{ color: "var(--hr-text-muted)" }}>
-                          Tersimpan otomatis di SQLite lokal.
-                        </div>
-                      </div>
-                      <div className="flex gap-1.5">
-                        {(
-                          [
-                            { id: "obsidian_dark", label: "Obsidian Dark" },
-                            { id: "paper_light", label: "Paper Light" },
-                            { id: "warm_sepia", label: "Warm Sepia" },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setTheme(opt.id)}
-                            className="rounded border px-2.5 py-1 text-[11px]"
-                            style={{
-                              backgroundColor:
-                                theme === opt.id
-                                  ? "var(--hr-selected)"
-                                  : "var(--hr-bg)",
-                              borderColor:
-                                theme === opt.id
-                                  ? "var(--hr-accent)"
-                                  : "var(--hr-border)",
-                              color:
-                                theme === opt.id
-                                  ? "var(--hr-accent)"
-                                  : "var(--hr-text-muted)",
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div
-                      className="border-t pt-3"
-                      style={{ borderColor: "var(--hr-border-subtle)" }}
-                    >
-                      <div className="font-semibold">Lokasi LocalVault</div>
-                      <code
-                        className="font-mono-hr mt-1 block rounded border px-2.5 py-1.5 text-[11px]"
-                        style={{
-                          backgroundColor: "var(--hr-bg)",
-                          borderColor: "var(--hr-border)",
-                          color: "var(--hr-text-muted)",
-                        }}
-                      >
-                        {appInfo?.vault_path ?? "..."}
-                      </code>
-                    </div>
-
-                    <div
-                      className="border-t pt-3"
-                      style={{ borderColor: "var(--hr-border-subtle)" }}
-                    >
-                      <div className="font-semibold">
-                        Tipografi Default Reader
-                      </div>
-                      <div
-                        className="mt-1 text-[11px]"
-                        style={{ color: "var(--hr-text-muted)" }}
-                      >
-                        {settings.typography.font_family} •{" "}
-                        {Math.round(settings.typography.font_size_px)}px • Line
-                        height {settings.typography.line_height.toFixed(2)} •
-                        Mode {settings.typography.view_mode}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ) : displayedBooks.length === 0 ? (
-                <div className="mx-auto flex max-w-2xl flex-col items-center justify-center py-10 text-center">
-                  <div
-                    className="mb-4 flex h-12 w-12 items-center justify-center rounded-md border"
-                    style={{
-                      backgroundColor: "var(--hr-surface)",
-                      borderColor: "var(--hr-border)",
-                    }}
-                  >
-                    <Sparkles
-                      className="h-5 w-5"
-                      style={{ color: "var(--hr-accent)" }}
-                    />
-                  </div>
-                  <h1 className="text-base font-semibold">
-                    {activeNav === "trash"
-                      ? "Trash Kosong"
-                      : "Mulai Membaca dengan haread"}
-                  </h1>
-                  <p
-                    className="mt-1.5 max-w-lg text-xs leading-relaxed"
+            {isBookGridRoute && (
+              <div
+                className="flex h-10 shrink-0 items-center justify-between border-b px-4"
+                style={{ borderColor: "var(--hr-border)" }}
+              >
+                <div className="flex items-center gap-2">
+                  <Search
+                    className="h-3.5 w-3.5"
                     style={{ color: "var(--hr-text-muted)" }}
+                  />
+                  <input
+                    value={searchQuery}
+                    onChange={(e) => void setSearchQuery(e.target.value)}
+                    placeholder="Cari judul, penulis, ISBN (SQLite FTS5)..."
+                    className="w-72 bg-transparent text-xs outline-none"
+                    style={{ color: "var(--hr-text)" }}
+                  />
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("grid")}
+                    className="rounded p-1.5"
+                    style={{
+                      backgroundColor:
+                        viewMode === "grid"
+                          ? "var(--hr-selected)"
+                          : "transparent",
+                      color:
+                        viewMode === "grid"
+                          ? "var(--hr-accent)"
+                          : "var(--hr-text-muted)",
+                    }}
                   >
-                    {activeNav === "trash"
-                      ? "Tidak ada buku di dalam Trash."
-                      : "Tarik & lepas (Drag & Drop) atau impor buku EPUB, PDF, CBZ/CBT/CB7, TXT, Markdown, HTML/MHTML, atau FB2 ke LocalVault. Semua parser berjalan native di Rust dengan streaming zero-copy haread://."}
-                  </p>
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("list")}
+                    className="rounded p-1.5"
+                    style={{
+                      backgroundColor:
+                        viewMode === "list"
+                          ? "var(--hr-selected)"
+                          : "transparent",
+                      color:
+                        viewMode === "list"
+                          ? "var(--hr-accent)"
+                          : "var(--hr-text-muted)",
+                    }}
+                  >
+                    <List className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
-                  {activeNav !== "trash" && (
-                    <button
-                      type="button"
-                      onClick={() => void importViaDialog()}
-                      className="mt-4 flex items-center gap-2 rounded-md border px-4 py-2 text-xs font-medium transition-colors"
-                      style={{
-                        backgroundColor: "var(--hr-selected)",
-                        borderColor: "var(--hr-accent)",
-                        color: "var(--hr-accent)",
-                      }}
-                    >
-                      <FilePlus2 className="h-4 w-4" />
-                      <span>Import Buku Pertama (Ctrl+O)</span>
-                    </button>
-                  )}
-
-                  <div className="mt-6 w-full space-y-2.5 text-left">
-                    {SUPPORTED_TIERS.map((group) => (
-                      <div
-                        key={group.tier}
-                        className="rounded-md border p-3"
-                        style={{
-                          backgroundColor: "var(--hr-surface)",
-                          borderColor: "var(--hr-border)",
-                        }}
-                      >
+            {activeNav === "notes" && !activeShelfId ? (
+              <NotesWorkspace
+                books={books}
+                globalTags={settings.note_tags}
+                onAddGlobalTag={addGlobalNoteTag}
+                onJumpToLocation={(bid, target) =>
+                  void openBookAtLocation(bid, target)
+                }
+                onStatus={(msg) => setStatusMessage(msg)}
+              />
+            ) : (
+              <div className="flex-1 overflow-y-auto p-6">
+                {activeNav === "stats" && !activeShelfId ? (
+                  <StatsDashboard
+                    books={books}
+                    dailyGoalMinutes={settings.daily_goal_minutes}
+                    onOpenBook={(bid) => void openBookInTab(bid)}
+                  />
+                ) : activeNav === "sync" && !activeShelfId ? (
+                  <div className="mx-auto max-w-3xl space-y-4">
+                    <h1 className="text-base font-semibold">
+                      haread Cloud & Free-Tier Infrastructure
+                    </h1>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {[
+                        {
+                          title: "Manual Auth (Argon2id + JWT) & PostgreSQL",
+                          desc: "Autentikasi mandiri penuh (users, sessions, OTP) + delta sync metadata buku, highlight, bookmark, progres & statistik.",
+                          status: "database/ Ready",
+                        },
+                        {
+                          title: "Cloudinary (Cover & Media Storage)",
+                          desc: "Upload cover teroptimasi (f_auto, q_auto) menggunakan SHA-256 signed upload dari haread-server tanpa ekspos secret.",
+                          status: "Signed Upload Siap",
+                        },
+                        {
+                          title: "Cloudflare R2 (Book Binary Storage)",
+                          desc: "Penyimpanan file buku biner gratis 10 GB dengan 0 biaya egress, plus dukungan WebDAV & Local Folder.",
+                          status: "R2 Ready",
+                        },
+                        {
+                          title: "Gmail SMTP + Hybrid Moka/Upstash Cache",
+                          desc: "OTP email & Send-to-Kindle via Gmail SMTP (lettre), dilindungi rate-limit & cache L1+L2 Upstash Redis.",
+                          status: "haread-server Ready",
+                        },
+                        {
+                          title: "BYO AI Free Presets (Rust SSE)",
+                          desc: `${aiPresets.length} preset siap pakai: ${aiPresets.map((p) => p.display_name).join(", ")}.`,
+                          status: "Presets Aktif",
+                        },
+                      ].map((card) => (
                         <div
-                          className="mb-2 text-[11px] font-semibold"
-                          style={{ color: group.color }}
+                          key={card.title}
+                          className="rounded-md border p-4"
+                          style={{
+                            backgroundColor: "var(--hr-surface)",
+                            borderColor: "var(--hr-border)",
+                          }}
                         >
-                          {group.tier}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {group.formats.map((fmt) => (
+                          <div className="flex items-center justify-between gap-2">
+                            <h2 className="text-xs font-semibold">
+                              {card.title}
+                            </h2>
                             <span
-                              key={fmt}
-                              className="font-mono-hr rounded border px-1.5 py-0.5 text-[10px]"
+                              className="font-mono-hr rounded px-1.5 py-0.5 text-[10px]"
                               style={{
-                                backgroundColor: "var(--hr-bg)",
-                                borderColor: "var(--hr-border)",
-                                color: "var(--hr-text-muted)",
+                                backgroundColor: "var(--hr-selected)",
+                                color: "var(--hr-green)",
                               }}
                             >
-                              {fmt}
+                              {card.status}
                             </span>
-                          ))}
+                          </div>
+                          <p
+                            className="mt-1.5 text-xs leading-relaxed"
+                            style={{ color: "var(--hr-text-muted)" }}
+                          >
+                            {card.desc}
+                          </p>
                         </div>
-                      </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : activeNav === "settings" && !activeShelfId ? (
+                  <SettingsPanel
+                    theme={theme}
+                    settings={settings}
+                    appInfo={appInfo}
+                    customFonts={customFonts}
+                    onSetTheme={setTheme}
+                    onUpdateSettings={updateSettings}
+                    onRefreshFonts={refreshCustomFonts}
+                    onRefreshLibrary={refreshLibrary}
+                    onStatus={(msg) => setStatusMessage(msg)}
+                  />
+                ) : displayedBooks.length === 0 ? (
+                  <div className="mx-auto flex max-w-2xl flex-col items-center justify-center py-10 text-center">
+                    <div
+                      className="mb-4 flex h-12 w-12 items-center justify-center rounded-md border"
+                      style={{
+                        backgroundColor: "var(--hr-surface)",
+                        borderColor: "var(--hr-border)",
+                      }}
+                    >
+                      <Sparkles
+                        className="h-5 w-5"
+                        style={{ color: "var(--hr-accent)" }}
+                      />
+                    </div>
+                    <h1 className="text-base font-semibold">
+                      {activeNav === "trash"
+                        ? "Trash Kosong"
+                        : "Mulai Membaca dengan haread"}
+                    </h1>
+                    <p
+                      className="mt-1.5 max-w-lg text-xs leading-relaxed"
+                      style={{ color: "var(--hr-text-muted)" }}
+                    >
+                      {activeNav === "trash"
+                        ? "Tidak ada buku di dalam Trash."
+                        : "Tarik & lepas (Drag & Drop) atau impor buku EPUB, PDF, CBZ/CBT/CB7, TXT, Markdown, HTML/MHTML, atau FB2 ke LocalVault. Semua parser berjalan native di Rust dengan streaming zero-copy haread://."}
+                    </p>
+
+                    {activeNav !== "trash" && (
+                      <button
+                        type="button"
+                        onClick={() => void importViaDialog()}
+                        className="mt-4 flex items-center gap-2 rounded-md border px-4 py-2 text-xs font-medium transition-colors"
+                        style={{
+                          backgroundColor: "var(--hr-selected)",
+                          borderColor: "var(--hr-accent)",
+                          color: "var(--hr-accent)",
+                        }}
+                      >
+                        <FilePlus2 className="h-4 w-4" />
+                        <span>Import Buku Pertama (Ctrl+O)</span>
+                      </button>
+                    )}
+
+                    <div className="mt-6 w-full space-y-2.5 text-left">
+                      {SUPPORTED_TIERS.map((group) => (
+                        <div
+                          key={group.tier}
+                          className="rounded-md border p-3"
+                          style={{
+                            backgroundColor: "var(--hr-surface)",
+                            borderColor: "var(--hr-border)",
+                          }}
+                        >
+                          <div
+                            className="mb-2 text-[11px] font-semibold"
+                            style={{ color: group.color }}
+                          >
+                            {group.tier}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {group.formats.map((fmt) => (
+                              <span
+                                key={fmt}
+                                className="font-mono-hr rounded border px-1.5 py-0.5 text-[10px]"
+                                style={{
+                                  backgroundColor: "var(--hr-bg)",
+                                  borderColor: "var(--hr-border)",
+                                  color: "var(--hr-text-muted)",
+                                }}
+                              >
+                                {fmt}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : viewMode === "list" ? (
+                  <div className="mx-auto flex max-w-4xl flex-col gap-2">
+                    {displayedBooks.map((book) => (
+                      <BookCard
+                        key={book.id}
+                        book={book}
+                        viewMode="list"
+                        protocolOrigin={protocolOrigin}
+                        progress={progressByBookId[book.id]}
+                        shelves={shelves}
+                        isTrash={activeNav === "trash"}
+                        onOpen={(id) => void openBookInTab(id)}
+                        onToggleFavorite={(b) => void toggleFavorite(b)}
+                        onTogglePinned={(b) => void togglePinned(b)}
+                        onToggleFinished={(id, done) =>
+                          void setBookReadStatus(
+                            id,
+                            done ? "unread" : "finished",
+                          )
+                        }
+                        onExportHdz={(id) => void exportHdzPackage(id)}
+                        onMoveToTrash={(id) => void moveToTrash(id)}
+                        onRestore={(id) => void restoreFromTrash(id)}
+                        onDeletePermanent={(id) => void deletePermanently(id)}
+                        onAssignShelf={(sid, bid) =>
+                          void addBookToShelf(sid, bid)
+                        }
+                      />
                     ))}
                   </div>
-                </div>
-              ) : viewMode === "list" ? (
-                <div className="mx-auto flex max-w-4xl flex-col gap-2">
-                  {displayedBooks.map((book) => (
-                    <BookCard
-                      key={book.id}
-                      book={book}
-                      viewMode="list"
-                      protocolOrigin={protocolOrigin}
-                      progress={progressByBookId[book.id]}
-                      shelves={shelves}
-                      isTrash={activeNav === "trash"}
-                      onOpen={(id) => void openBookInTab(id)}
-                      onToggleFavorite={(b) => void toggleFavorite(b)}
-                      onTogglePinned={(b) => void togglePinned(b)}
-                      onMoveToTrash={(id) => void moveToTrash(id)}
-                      onRestore={(id) => void restoreFromTrash(id)}
-                      onDeletePermanent={(id) => void deletePermanently(id)}
-                      onAssignShelf={(sid, bid) =>
-                        void addBookToShelf(sid, bid)
-                      }
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                  {displayedBooks.map((book) => (
-                    <BookCard
-                      key={book.id}
-                      book={book}
-                      viewMode="grid"
-                      protocolOrigin={protocolOrigin}
-                      progress={progressByBookId[book.id]}
-                      shelves={shelves}
-                      isTrash={activeNav === "trash"}
-                      onOpen={(id) => void openBookInTab(id)}
-                      onToggleFavorite={(b) => void toggleFavorite(b)}
-                      onTogglePinned={(b) => void togglePinned(b)}
-                      onMoveToTrash={(id) => void moveToTrash(id)}
-                      onRestore={(id) => void restoreFromTrash(id)}
-                      onDeletePermanent={(id) => void deletePermanently(id)}
-                      onAssignShelf={(sid, bid) =>
-                        void addBookToShelf(sid, bid)
-                      }
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    {displayedBooks.map((book) => (
+                      <BookCard
+                        key={book.id}
+                        book={book}
+                        viewMode="grid"
+                        protocolOrigin={protocolOrigin}
+                        progress={progressByBookId[book.id]}
+                        shelves={shelves}
+                        isTrash={activeNav === "trash"}
+                        onOpen={(id) => void openBookInTab(id)}
+                        onToggleFavorite={(b) => void toggleFavorite(b)}
+                        onTogglePinned={(b) => void togglePinned(b)}
+                        onToggleFinished={(id, done) =>
+                          void setBookReadStatus(
+                            id,
+                            done ? "unread" : "finished",
+                          )
+                        }
+                        onExportHdz={(id) => void exportHdzPackage(id)}
+                        onMoveToTrash={(id) => void moveToTrash(id)}
+                        onRestore={(id) => void restoreFromTrash(id)}
+                        onDeletePermanent={(id) => void deletePermanently(id)}
+                        onAssignShelf={(sid, bid) =>
+                          void addBookToShelf(sid, bid)
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </main>
         </div>
       )}

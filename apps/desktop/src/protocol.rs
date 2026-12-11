@@ -1,4 +1,4 @@
-//! Zero-copy `haread://` custom URI protocol handler for covers, sections, assets, comic pages, and raw PDFs.
+//! Zero-copy `haread://` custom URI protocol handler for covers, fonts, sections, assets, comic pages, and raw PDFs.
 
 use std::fs;
 
@@ -12,6 +12,7 @@ use crate::session::{
 
 /// Handles all requests routed to the `haread://` custom protocol:
 /// - `/cover/<book_id>`
+/// - `/font/<file_name>`
 /// - `/book/<book_id>/section/<index>`
 /// - `/book/<book_id>/asset/<relative_path>`
 /// - `/book/<book_id>/page/<index>`
@@ -30,6 +31,7 @@ pub fn handle_haread_protocol(
 
     match segments.as_slice() {
         ["cover", book_id] => serve_cover(storage, book_id),
+        ["font", file_name] => serve_font(storage, file_name),
         ["book", book_id, "section", idx_str] => serve_section(storage, pool, book_id, idx_str),
         ["book", book_id, "page", idx_str] => serve_fixed_page(storage, pool, book_id, idx_str),
         ["book", book_id, "raw"] => serve_raw_book(storage, book_id),
@@ -56,6 +58,22 @@ fn serve_cover(storage: &StorageEngine, book_id: &str) -> Response<Vec<u8>> {
         Err(err) => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Gagal membaca cover: {err}"),
+        ),
+    }
+}
+
+fn serve_font(storage: &StorageEngine, file_name: &str) -> Response<Vec<u8>> {
+    let Some(font_path) = storage.vault().find_font_file(file_name) else {
+        return error_response(StatusCode::NOT_FOUND, "Berkas font tidak ditemukan");
+    };
+    match fs::read(&font_path) {
+        Ok(bytes) => {
+            let mime = guess_mime_type(&font_path.to_string_lossy());
+            ok_response(bytes, mime, true)
+        }
+        Err(err) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Gagal membaca font: {err}"),
         ),
     }
 }

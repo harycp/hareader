@@ -1,10 +1,13 @@
 //! Unified `BookDocument` trait, magic-byte detector, fingerprinting, HTML/CSS sanitization,
-//! streaming in-book search, and native Rust Tier 1 format engines
+//! canonical EPUB CFI 1.1 engine, safe note preview renderer, streaming in-book search,
+//! and native Rust Tier 1 format engines
 //! (`EPUB`, `PDF`, `CBZ`, `CBT`, `CB7`, `TXT`, `MD`, `HTML`, `MHTML`, `FB2`).
 
+pub mod cfi;
 pub mod detector;
 pub mod engines;
 pub mod hash;
+pub mod markdown_render;
 pub mod sanitize;
 pub mod search;
 
@@ -66,9 +69,11 @@ pub trait BookDocument: Send + Sync {
     fn extract_plain_text(&self, section: usize) -> HareadResult<String>;
 }
 
+pub use cfi::{CfiPath, CfiStep, EpubCfi, compare_cfi_strings};
 pub use detector::detect_format;
 pub use engines::open_book;
 pub use hash::{FileFingerprint, compute_file_fingerprint, md5_bytes_hex};
+pub use markdown_render::{render_note_content_safe, sanitize_note_html};
 pub use sanitize::{
     guess_image_extension, guess_mime_type, rewrite_html_asset_urls, sanitize_and_scope_book_css,
 };

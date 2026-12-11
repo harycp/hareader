@@ -218,19 +218,58 @@ CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
 );
 "#;
 
+const MIGRATION_V2_TABLES_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS book_style_overrides (
+    book_id TEXT PRIMARY KEY,
+    user_id TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    style_json TEXT NOT NULL DEFAULT '{}',
+    custom_css TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS text_rules (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    book_id TEXT,
+    name TEXT NOT NULL DEFAULT '',
+    pattern TEXT NOT NULL,
+    replacement TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL DEFAULT 'replace',
+    is_regex INTEGER NOT NULL DEFAULT 0,
+    case_sensitive INTEGER NOT NULL DEFAULT 0,
+    highlight_color TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_text_rules_book_id ON text_rules(book_id);
+CREATE INDEX IF NOT EXISTS idx_text_rules_enabled ON text_rules(enabled);
+
+CREATE TABLE IF NOT EXISTS custom_fonts (
+    id TEXT PRIMARY KEY,
+    family_name TEXT NOT NULL,
+    file_name TEXT NOT NULL UNIQUE,
+    format TEXT NOT NULL,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_book_chapter ON notes(book_id, chapter_index);
+CREATE INDEX IF NOT EXISTS idx_notes_content_format ON notes(content_format);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reading_sessions_book_date
+    ON reading_sessions(book_id, date_ymd);
+"#;
+
 pub fn run_migrations(conn: &Connection) -> HareadResult<()> {
     conn.execute_batch(INITIAL_SCHEMA_SQL)
-        .map_err(|e| HareadError::StorageError(format!("Migration failed: {e}")))?;
+        .map_err(|e| HareadError::StorageError(format!("Migration v1 failed: {e}")))?;
 
-    let applied: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM schema_migrations WHERE version = 1",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|e| HareadError::StorageError(e.to_string()))?;
-
-    if applied == 0 {
+    if !is_migration_applied(conn, 1)? {
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (1, datetime('now'))",
             [],
@@ -238,5 +277,76 @@ pub fn run_migrations(conn: &Connection) -> HareadResult<()> {
         .map_err(|e| HareadError::StorageError(e.to_string()))?;
     }
 
+    if !is_migration_applied(conn, 2)? {
+        ensure_column_exists(
+            conn,
+            "bookmarks",
+            "chapter_index",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        ensure_column_exists(conn, "bookmarks", "page", "INTEGER NOT NULL DEFAULT 0")?;
+
+        // Consolidate any duplicate (book_id, date_ymd) rows before adding the unique index.
+        conn.execute_batch(
+            r#"
+            DELETE FROM reading_sessions
+            WHERE rowid NOT IN (
+                SELECT MIN(rowid) FROM reading_sessions GROUP BY book_id, date_ymd
+            );
+            "#,
+        )
+        .map_err(|e| HareadError::StorageError(format!("Migration v2 dedup failed: {e}")))?;
+
+        conn.execute_batch(MIGRATION_V2_TABLES_SQL)
+            .map_err(|e| HareadError::StorageError(format!("Migration v2 failed: {e}")))?;
+
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (2, datetime('now'))",
+            [],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    }
+
+    Ok(())
+}
+
+fn is_migration_applied(conn: &Connection, version: i64) -> HareadResult<bool> {
+    let applied: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = ?1",
+            [version],
+            |row| row.get(0),
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    Ok(applied > 0)
+}
+
+fn ensure_column_exists(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    col_def: &str,
+) -> HareadResult<()> {
+    let pragma = format!("PRAGMA table_info({table})");
+    let mut stmt = conn
+        .prepare(&pragma)
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|e| HareadError::StorageError(e.to_string()))?
+    {
+        let name: String = row
+            .get(1)
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        if name.eq_ignore_ascii_case(column) {
+            return Ok(());
+        }
+    }
+    let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {col_def}");
+    conn.execute(&alter, [])
+        .map_err(|e| HareadError::StorageError(format!("ALTER TABLE failed: {e}")))?;
     Ok(())
 }

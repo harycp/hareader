@@ -3,6 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 export type AppTheme = "obsidian_dark" | "paper_light" | "warm_sepia";
 export type ReaderViewMode = "single" | "double" | "scroll";
 export type WritingDirection = "ltr" | "rtl" | "verticalrl";
+export type HighlightStyle =
+  "background" | "underline" | "strikethrough" | "wavy";
+export type NoteContentFormat = "text" | "markdown" | "html" | "ink_svg";
 
 export interface AppInfo {
   name: string;
@@ -112,19 +115,195 @@ export interface Shelf {
   sort_order: number;
 }
 
+export interface TextAnchor {
+  spine_index: number;
+  cfi_range?: string | null;
+  text_position: { start: number; end: number };
+  text_quote: { exact: string; prefix: string; suffix: string };
+}
+
+export interface PdfHighlightRange {
+  page: number;
+  coords: [number, number, number, number][];
+}
+
+export type InkToolKind = "pen" | "highlighter";
+export type InkLineStyle = "solid" | "dashed" | "dotted";
+export type InkShapeKind = "rect" | "circle" | "ellipse" | "line" | "arrow";
+
+export type InkObject =
+  | {
+      kind: "stroke";
+      id: string;
+      tool: InkToolKind;
+      color: string;
+      opacity: number;
+      width_norm: number;
+      dash: InkLineStyle;
+      points: [number, number, number][];
+    }
+  | {
+      kind: "shape";
+      id: string;
+      shape: InkShapeKind;
+      color: string;
+      opacity: number;
+      width_norm: number;
+      dash: InkLineStyle;
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+    }
+  | {
+      kind: "free_text";
+      id: string;
+      x: number;
+      y: number;
+      font_size_norm: number;
+      font_family: string;
+      color: string;
+      text: string;
+    };
+
+export interface PdfInkPage {
+  book_id: string;
+  page_index: number;
+  items: InkObject[];
+  updated_at?: string | null;
+}
+
+export interface Note {
+  id: string;
+  book_id: string;
+  user_id?: string | null;
+  chapter_title: string;
+  chapter_index: number;
+  quote_text: string;
+  cfi?: string | null;
+  range_json: string;
+  note_content: string;
+  content_format: NoteContentFormat;
+  percentage: number;
+  highlight_style: HighlightStyle;
+  color_hex: string;
+  tags: string[];
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string | null;
+}
+
+export interface NoteFilter {
+  book_id?: string | null;
+  chapter_index?: number | null;
+  kind?: "all" | "notes" | "highlights";
+  tags?: string[];
+  highlight_style?: HighlightStyle | null;
+  color_hex?: string | null;
+  query?: string | null;
+  sort_by?: "date_desc" | "date_asc" | "progress_asc" | "progress_desc";
+}
+
+export interface Bookmark {
+  id: string;
+  book_id: string;
+  user_id?: string | null;
+  cfi?: string | null;
+  xpath?: string | null;
+  label: string;
+  chapter_title: string;
+  chapter_index: number;
+  page: number;
+  percentage: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string | null;
+}
+
+export interface TextColorWordGroup {
+  id: string;
+  label: string;
+  words: string[];
+  color_hex: string;
+  whole_word: boolean;
+  enabled: boolean;
+}
+
+export interface TextColorConfig {
+  enabled: boolean;
+  quoted: boolean;
+  bracketed: boolean;
+  punctuation: boolean;
+  symbol: boolean;
+  number: boolean;
+  latin: boolean;
+  word_groups: TextColorWordGroup[];
+}
+
 export interface ReaderTypography {
   font_family: string;
+  sub_font_family: string;
   font_size_px: number;
   line_height: number;
   letter_spacing_px: number;
   paragraph_spacing_px: number;
   margin_horizontal_px: number;
   margin_vertical_px: number;
+  page_gap_px: number;
   text_align: string;
   view_mode: ReaderViewMode;
   direction: WritingDirection;
+  paragraph_indent: boolean;
+  bold_text: boolean;
+  italic_text: boolean;
+  preset_theme: string;
+  custom_bg_hex: string;
+  custom_fg_hex: string;
+  brightness: number;
   bionic_reading: boolean;
   reading_ruler: boolean;
+  reading_ruler_mode: "stepped" | "pointer";
+  reading_ruler_opacity: number;
+  paragraph_focus: boolean;
+  rsvp_wpm: number;
+  auto_scroll_speed: number;
+  zh_convert: "none" | "s2t" | "t2s" | "s2tw" | "s2hk";
+  text_color: TextColorConfig;
+  select_action: "popover" | "highlight" | "note" | "copy";
+}
+
+export interface BookStyleOverride {
+  book_id: string;
+  enabled: boolean;
+  style_patch: Partial<ReaderTypography>;
+  custom_css: string;
+  updated_at: string;
+}
+
+export interface TextRule {
+  id: string;
+  book_id?: string | null;
+  name: string;
+  pattern: string;
+  replacement: string;
+  action: "replace" | "delete" | "highlight";
+  is_regex: boolean;
+  case_sensitive: boolean;
+  highlight_color?: string | null;
+  enabled: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string | null;
+}
+
+export interface CustomFont {
+  id: string;
+  family_name: string;
+  file_name: string;
+  format: string;
+  file_size: number;
+  created_at: string;
 }
 
 export interface UserSettings {
@@ -134,7 +313,67 @@ export interface UserSettings {
   auto_sync_enabled: boolean;
   auto_snapshot_limit: number;
   sidebar_collapsed: boolean;
+  daily_goal_minutes: number;
+  custom_app_css: string;
+  custom_book_css: string;
+  note_tags: string[];
   updated_at: string;
+}
+
+export interface StatBucketPoint {
+  label: string;
+  start_ymd: string;
+  end_ymd: string;
+  duration_seconds: number;
+}
+
+export interface HeatmapDay {
+  date_ymd: string;
+  duration_seconds: number;
+  level: number;
+}
+
+export interface BookReadingStat {
+  book_id: string;
+  title: string;
+  author: string;
+  cover_hash?: string | null;
+  percentage: number;
+  total_seconds: number;
+}
+
+export interface ReadingStatsSummary {
+  books_finished: number;
+  books_in_progress: number;
+  books_total: number;
+  total_seconds: number;
+  today_seconds: number;
+  last_7_days_seconds: number;
+  current_streak_days: number;
+  longest_streak_days: number;
+  active_days: number;
+  daily_average_seconds: number;
+  total_notes: number;
+  total_highlights: number;
+  total_bookmarks: number;
+  bucket_granularity: string;
+  chart_points: StatBucketPoint[];
+  heatmap: HeatmapDay[];
+  top_books: BookReadingStat[];
+}
+
+export interface ImportReport {
+  imported_notes: number;
+  imported_bookmarks: number;
+  skipped_duplicates: number;
+  unmatched_books: string[];
+  book_id?: string | null;
+}
+
+export interface SnapshotInfo {
+  file_name: string;
+  created_at: string;
+  size_bytes: number;
 }
 
 export interface AiProviderPreset {
@@ -145,19 +384,47 @@ export interface AiProviderPreset {
   free_tier_note: string;
 }
 
+export const DEFAULT_TEXT_COLOR: TextColorConfig = {
+  enabled: false,
+  quoted: true,
+  bracketed: true,
+  punctuation: false,
+  symbol: false,
+  number: true,
+  latin: false,
+  word_groups: [],
+};
+
 export const DEFAULT_TYPOGRAPHY: ReaderTypography = {
   font_family: "Literata, Georgia, Cambria, serif",
+  sub_font_family: "",
   font_size_px: 18,
   line_height: 1.75,
   letter_spacing_px: 0,
   paragraph_spacing_px: 14,
   margin_horizontal_px: 48,
   margin_vertical_px: 32,
+  page_gap_px: 40,
   text_align: "left",
   view_mode: "single",
   direction: "ltr",
+  paragraph_indent: false,
+  bold_text: false,
+  italic_text: false,
+  preset_theme: "",
+  custom_bg_hex: "",
+  custom_fg_hex: "",
+  brightness: 1.0,
   bionic_reading: false,
   reading_ruler: false,
+  reading_ruler_mode: "stepped",
+  reading_ruler_opacity: 0.45,
+  paragraph_focus: false,
+  rsvp_wpm: 320,
+  auto_scroll_speed: 42,
+  zh_convert: "none",
+  text_color: DEFAULT_TEXT_COLOR,
+  select_action: "popover",
 };
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -167,6 +434,10 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   auto_sync_enabled: true,
   auto_snapshot_limit: 30,
   sidebar_collapsed: false,
+  daily_goal_minutes: 30,
+  custom_app_css: "",
+  custom_book_css: "",
+  note_tags: ["Penting", "Kutipan", "Ide", "Riset"],
   updated_at: new Date().toISOString(),
 };
 
@@ -332,7 +603,19 @@ export async function saveReadingProgress(
 
 export async function getSettings(): Promise<UserSettings> {
   if (!isTauriRuntime()) return DEFAULT_USER_SETTINGS;
-  return invoke<UserSettings>("get_settings");
+  const loaded = await invoke<UserSettings>("get_settings");
+  return {
+    ...DEFAULT_USER_SETTINGS,
+    ...loaded,
+    typography: {
+      ...DEFAULT_TYPOGRAPHY,
+      ...(loaded.typography ?? {}),
+      text_color: {
+        ...DEFAULT_TEXT_COLOR,
+        ...(loaded.typography?.text_color ?? {}),
+      },
+    },
+  };
 }
 
 export async function saveSettings(settings: UserSettings): Promise<void> {
@@ -367,4 +650,268 @@ export async function listFreeAiPresets(): Promise<AiProviderPreset[]> {
     ];
   }
   return invoke<AiProviderPreset[]>("list_free_ai_presets");
+}
+
+// =============================================================================
+// Phase 2 IPC Wrappers
+// =============================================================================
+
+export async function listNotes(filter?: NoteFilter): Promise<Note[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<Note[]>("list_notes", { filter: filter ?? null });
+}
+
+export async function upsertNote(note: Note): Promise<Note> {
+  if (!isTauriRuntime()) {
+    return { ...note, id: note.id || crypto.randomUUID() };
+  }
+  return invoke<Note>("upsert_note", { note });
+}
+
+export async function deleteNote(noteId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_note", { noteId });
+}
+
+export async function listNoteTags(): Promise<string[]> {
+  if (!isTauriRuntime()) return DEFAULT_USER_SETTINGS.note_tags;
+  return invoke<string[]>("list_note_tags");
+}
+
+export async function renderNotePreview(
+  content: string,
+  format: NoteContentFormat,
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    return content
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\n/g, "<br />");
+  }
+  return invoke<string>("render_note_preview", { content, format });
+}
+
+export async function listBookmarks(
+  bookId?: string | null,
+): Promise<Bookmark[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<Bookmark[]>("list_bookmarks", { bookId: bookId ?? null });
+}
+
+export async function createBookmark(bookmark: Bookmark): Promise<Bookmark> {
+  if (!isTauriRuntime()) {
+    return { ...bookmark, id: bookmark.id || crypto.randomUUID() };
+  }
+  return invoke<Bookmark>("create_bookmark", { bookmark });
+}
+
+export async function deleteBookmark(bookmarkId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_bookmark", { bookmarkId });
+}
+
+export async function getPdfInkPage(
+  bookId: string,
+  pageIndex: number,
+): Promise<PdfInkPage> {
+  if (!isTauriRuntime()) {
+    return { book_id: bookId, page_index: pageIndex, items: [] };
+  }
+  return invoke<PdfInkPage>("get_pdf_ink_page", { bookId, pageIndex });
+}
+
+export async function savePdfInkPage(page: PdfInkPage): Promise<PdfInkPage> {
+  if (!isTauriRuntime()) return page;
+  return invoke<PdfInkPage>("save_pdf_ink_page", { page });
+}
+
+export async function clearPdfInkPage(
+  bookId: string,
+  pageIndex: number,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("clear_pdf_ink_page", { bookId, pageIndex });
+}
+
+export async function getBookStyleOverride(
+  bookId: string,
+): Promise<BookStyleOverride | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<BookStyleOverride | null>("get_book_style_override", {
+    bookId,
+  });
+}
+
+export async function saveBookStyleOverride(
+  overrideCfg: BookStyleOverride,
+): Promise<BookStyleOverride> {
+  if (!isTauriRuntime()) return overrideCfg;
+  return invoke<BookStyleOverride>("save_book_style_override", { overrideCfg });
+}
+
+export async function deleteBookStyleOverride(bookId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_book_style_override", { bookId });
+}
+
+export async function listTextRules(
+  bookId?: string | null,
+): Promise<TextRule[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<TextRule[]>("list_text_rules", { bookId: bookId ?? null });
+}
+
+export async function upsertTextRule(rule: TextRule): Promise<TextRule> {
+  if (!isTauriRuntime()) {
+    return { ...rule, id: rule.id || crypto.randomUUID() };
+  }
+  return invoke<TextRule>("upsert_text_rule", { rule });
+}
+
+export async function deleteTextRule(ruleId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_text_rule", { ruleId });
+}
+
+export async function listCustomFonts(): Promise<CustomFont[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<CustomFont[]>("list_custom_fonts");
+}
+
+export async function pickAndImportFont(): Promise<CustomFont | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<CustomFont | null>("pick_and_import_font");
+}
+
+export async function deleteCustomFont(fontId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_custom_font", { fontId });
+}
+
+export async function recordReadingHeartbeat(
+  bookId: string,
+  dateYmd: string,
+  deltaSeconds: number,
+  deviceId = "desktop",
+): Promise<number> {
+  if (!isTauriRuntime() || deltaSeconds <= 0) return 0;
+  return invoke<number>("record_reading_heartbeat", {
+    bookId,
+    dateYmd,
+    deltaSeconds,
+    deviceId,
+  });
+}
+
+export async function getReadingStats(
+  todayYmd: string,
+  rangeDays = 30,
+  bookId?: string | null,
+): Promise<ReadingStatsSummary> {
+  if (!isTauriRuntime()) {
+    return {
+      books_finished: 0,
+      books_in_progress: 0,
+      books_total: 0,
+      total_seconds: 0,
+      today_seconds: 0,
+      last_7_days_seconds: 0,
+      current_streak_days: 0,
+      longest_streak_days: 0,
+      active_days: 0,
+      daily_average_seconds: 0,
+      total_notes: 0,
+      total_highlights: 0,
+      total_bookmarks: 0,
+      bucket_granularity: "daily",
+      chart_points: [],
+      heatmap: [],
+      top_books: [],
+    };
+  }
+  return invoke<ReadingStatsSummary>("get_reading_stats", {
+    todayYmd,
+    rangeDays,
+    bookId: bookId ?? null,
+  });
+}
+
+export async function markBookStatus(
+  bookId: string,
+  status: "unread" | "finished",
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("mark_book_status", { bookId, status });
+}
+
+export async function exportAnnotations(
+  format: "md" | "csv" | "json" | "txt" | "html" | "pdf",
+  bookId?: string | null,
+  bundleZip = false,
+): Promise<number | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<number | null>("export_annotations", {
+    bookId: bookId ?? null,
+    format,
+    bundleZip,
+  });
+}
+
+export async function pickAndImportAnnotations(): Promise<ImportReport | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ImportReport | null>("pick_and_import_annotations");
+}
+
+export async function saveBinaryExport(
+  defaultName: string,
+  extension: string,
+  dataBase64: string,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("save_binary_export", {
+    defaultName,
+    extension,
+    dataBase64,
+  });
+}
+
+export async function exportBookHdz(bookId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("export_book_hdz", { bookId });
+}
+
+export async function pickAndImportHdz(): Promise<ImportReport | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ImportReport | null>("pick_and_import_hdz");
+}
+
+export async function listSnapshots(): Promise<SnapshotInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SnapshotInfo[]>("list_snapshots");
+}
+
+export async function createSnapshot(): Promise<SnapshotInfo | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<SnapshotInfo>("create_snapshot");
+}
+
+export async function restoreSnapshot(fileName: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("restore_snapshot", { fileName });
+}
+
+export async function deleteSnapshot(fileName: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_snapshot", { fileName });
+}
+
+export async function exportFullBackup(): Promise<number | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<number | null>("export_full_backup");
+}
+
+export async function pickAndRestoreFullBackup(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("pick_and_restore_full_backup");
 }

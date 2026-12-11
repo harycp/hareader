@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  BarChart3,
   BookOpen,
+  Package,
   Cloud,
   FilePlus2,
   Highlighter,
@@ -10,6 +12,7 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
+import { pickAndImportHdz } from "../../lib/tauri";
 import { useHareadStore } from "../../store/useHareadStore";
 
 interface CommandItem {
@@ -30,6 +33,8 @@ export function CommandPalette() {
   const toggleSidebar = useHareadStore((s) => s.toggleSidebar);
   const importViaDialog = useHareadStore((s) => s.importViaDialog);
   const openBookInTab = useHareadStore((s) => s.openBookInTab);
+  const refreshLibrary = useHareadStore((s) => s.refreshLibrary);
+  const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
 
   const [filter, setFilter] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -38,7 +43,7 @@ export function CommandPalette() {
     const base: CommandItem[] = [
       {
         id: "import-books",
-        label: "Import Buku ke LocalVault (EPUB, PDF, CBZ, TXT, MD, HTML, FB2)",
+        label: "Import Buku ke LocalVault (EPUB, PDF, CBZ, TXT, MD, HTML, FB2, HDZ)",
         category: "Pustaka",
         shortcut: "Ctrl+O",
         icon: <FilePlus2 className="h-3.5 w-3.5" />,
@@ -59,6 +64,30 @@ export function CommandPalette() {
         shortcut: "G N",
         icon: <Highlighter className="h-3.5 w-3.5" />,
         run: () => setActiveNav("notes"),
+      },
+      {
+        id: "nav-stats",
+        label: "Buka Reading Stats & Heatmap",
+        category: "Navigasi",
+        shortcut: "G S",
+        icon: <BarChart3 className="h-3.5 w-3.5" />,
+        run: () => setActiveNav("stats"),
+      },
+      {
+        id: "import-hdz",
+        label: "Impor Paket Portabel .hdz (Buku + Catatan + Gaya)",
+        category: "Pustaka",
+        icon: <Package className="h-3.5 w-3.5" />,
+        run: () => {
+          void pickAndImportHdz().then((rep) => {
+            if (rep) {
+              void refreshLibrary();
+              setStatusMessage(
+                `Paket .hdz diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark).`,
+              );
+            }
+          });
+        },
       },
       {
         id: "nav-sync",
@@ -120,6 +149,8 @@ export function CommandPalette() {
     importViaDialog,
     openBookInTab,
     setActiveNav,
+    refreshLibrary,
+    setStatusMessage,
     setTheme,
     toggleSidebar,
   ]);
@@ -155,6 +186,11 @@ export function CommandPalette() {
         void importViaDialog();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+        e.preventDefault();
+        setActiveNav("settings");
+        return;
+      }
       if (!commandPaletteOpen) return;
 
       if (e.key === "Escape") {
@@ -181,6 +217,7 @@ export function CommandPalette() {
     filtered,
     importViaDialog,
     selectedIdx,
+    setActiveNav,
     setCommandPaletteOpen,
     toggleSidebar,
   ]);

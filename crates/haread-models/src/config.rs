@@ -29,39 +29,211 @@ pub enum WritingDirection {
     VerticalRl,
 }
 
+/// Custom syntax-coloring word group for `TextColorConfig`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TextColorWordGroup {
+    pub id: String,
+    pub label: String,
+    pub words: Vec<String>,
+    pub color_hex: String,
+    #[serde(default)]
+    pub whole_word: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// 6-category Unicode/delimiter text coloring + custom word groups.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TextColorConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub quoted: bool,
+    #[serde(default)]
+    pub bracketed: bool,
+    #[serde(default)]
+    pub punctuation: bool,
+    #[serde(default)]
+    pub symbol: bool,
+    #[serde(default)]
+    pub number: bool,
+    #[serde(default)]
+    pub latin: bool,
+    #[serde(default)]
+    pub word_groups: Vec<TextColorWordGroup>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_brightness() -> f32 {
+    1.0
+}
+
+const fn default_page_gap() -> f32 {
+    40.0
+}
+
+const fn default_ruler_opacity() -> f32 {
+    0.45
+}
+
+const fn default_rsvp_wpm() -> u32 {
+    320
+}
+
+const fn default_auto_scroll_speed() -> f32 {
+    42.0
+}
+
+const fn default_daily_goal_minutes() -> u32 {
+    30
+}
+
+fn default_ruler_mode() -> String {
+    "stepped".to_string()
+}
+
+fn default_zh_convert() -> String {
+    "none".to_string()
+}
+
+fn default_select_action() -> String {
+    "popover".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReaderTypography {
     pub font_family: String,
+    #[serde(default)]
+    pub sub_font_family: String,
     pub font_size_px: f32,
     pub line_height: f32,
     pub letter_spacing_px: f32,
     pub paragraph_spacing_px: f32,
     pub margin_horizontal_px: f32,
     pub margin_vertical_px: f32,
+    #[serde(default = "default_page_gap")]
+    pub page_gap_px: f32,
     pub text_align: String,
     pub view_mode: ReaderViewMode,
     pub direction: WritingDirection,
+    #[serde(default)]
+    pub paragraph_indent: bool,
+    #[serde(default)]
+    pub bold_text: bool,
+    #[serde(default)]
+    pub italic_text: bool,
+    /// Optional paper preset id (e.g. `"cream"`, `"mint"`, `"night"`, or `""` for app theme default).
+    #[serde(default)]
+    pub preset_theme: String,
+    #[serde(default)]
+    pub custom_bg_hex: String,
+    #[serde(default)]
+    pub custom_fg_hex: String,
+    #[serde(default = "default_brightness")]
+    pub brightness: f32,
     pub bionic_reading: bool,
     pub reading_ruler: bool,
+    /// `"stepped"` | `"pointer"`.
+    #[serde(default = "default_ruler_mode")]
+    pub reading_ruler_mode: String,
+    #[serde(default = "default_ruler_opacity")]
+    pub reading_ruler_opacity: f32,
+    #[serde(default)]
+    pub paragraph_focus: bool,
+    #[serde(default = "default_rsvp_wpm")]
+    pub rsvp_wpm: u32,
+    #[serde(default = "default_auto_scroll_speed")]
+    pub auto_scroll_speed: f32,
+    /// `"none"` | `"s2t"` | `"t2s"` | `"s2tw"` | `"s2hk"`.
+    #[serde(default = "default_zh_convert")]
+    pub zh_convert: String,
+    #[serde(default)]
+    pub text_color: TextColorConfig,
+    /// `"popover"` | `"highlight"` | `"note"` | `"copy"`.
+    #[serde(default = "default_select_action")]
+    pub select_action: String,
 }
 
 impl Default for ReaderTypography {
     fn default() -> Self {
         Self {
             font_family: "Literata, Georgia, serif".to_string(),
+            sub_font_family: String::new(),
             font_size_px: 18.0,
             line_height: 1.75,
             letter_spacing_px: 0.0,
             paragraph_spacing_px: 12.0,
             margin_horizontal_px: 48.0,
             margin_vertical_px: 32.0,
+            page_gap_px: 40.0,
             text_align: "left".to_string(),
             view_mode: ReaderViewMode::Single,
             direction: WritingDirection::Ltr,
+            paragraph_indent: false,
+            bold_text: false,
+            italic_text: false,
+            preset_theme: String::new(),
+            custom_bg_hex: String::new(),
+            custom_fg_hex: String::new(),
+            brightness: 1.0,
             bionic_reading: false,
             reading_ruler: false,
+            reading_ruler_mode: "stepped".to_string(),
+            reading_ruler_opacity: 0.45,
+            paragraph_focus: false,
+            rsvp_wpm: 320,
+            auto_scroll_speed: 42.0,
+            zh_convert: "none".to_string(),
+            text_color: TextColorConfig::default(),
+            select_action: "popover".to_string(),
         }
     }
+}
+
+/// Sparse per-book style override layered cleanly on top of global `ReaderTypography`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BookStyleOverride {
+    pub book_id: String,
+    pub enabled: bool,
+    /// Partial JSON object overriding individual keys of `ReaderTypography`.
+    pub style_patch: serde_json::Value,
+    #[serde(default)]
+    pub custom_css: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Global or per-book anti-drift text transformation rule (`replace` | `delete` | `highlight`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TextRule {
+    pub id: String,
+    pub book_id: Option<String>,
+    pub name: String,
+    pub pattern: String,
+    pub replacement: String,
+    /// `"replace"` | `"delete"` | `"highlight"`.
+    pub action: String,
+    pub is_regex: bool,
+    pub case_sensitive: bool,
+    pub highlight_color: Option<String>,
+    pub enabled: bool,
+    pub sort_order: i32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// Registered local custom font file stored in `vault/fonts/` and streamed via `haread://font/<file_name>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomFont {
+    pub id: String,
+    pub family_name: String,
+    pub file_name: String,
+    pub format: String,
+    pub file_size: i64,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +244,14 @@ pub struct UserSettings {
     pub auto_sync_enabled: bool,
     pub auto_snapshot_limit: u32,
     pub sidebar_collapsed: bool,
+    #[serde(default = "default_daily_goal_minutes")]
+    pub daily_goal_minutes: u32,
+    #[serde(default)]
+    pub custom_app_css: String,
+    #[serde(default)]
+    pub custom_book_css: String,
+    #[serde(default)]
+    pub note_tags: Vec<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -84,6 +264,15 @@ impl Default for UserSettings {
             auto_sync_enabled: true,
             auto_snapshot_limit: 30,
             sidebar_collapsed: false,
+            daily_goal_minutes: 30,
+            custom_app_css: String::new(),
+            custom_book_css: String::new(),
+            note_tags: vec![
+                "Penting".to_string(),
+                "Kutipan".to_string(),
+                "Ide".to_string(),
+                "Riset".to_string(),
+            ],
             updated_at: Utc::now(),
         }
     }

@@ -1,6 +1,13 @@
 //! Thread-safe unified local SQLite WAL + FTS5 storage engine and `LocalVault` filesystem manager.
 
+pub mod bookmarks_repo;
+pub mod exporter;
 pub mod migrations;
+pub mod notes_repo;
+pub mod package_hdz;
+pub mod snapshot;
+pub mod stats_repo;
+pub mod styles_repo;
 pub mod vault;
 
 use std::{path::Path, sync::Mutex};
@@ -12,6 +19,8 @@ use haread_models::{
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+pub use exporter::{ExportedAnnotationBundle, ExportedAnnotationRecord};
+pub use package_hdz::HdzManifest;
 pub use vault::LocalVault;
 
 /// Thread-safe unified local SQLite + FTS5 storage handle.
@@ -37,7 +46,7 @@ impl StorageEngine {
         &self.vault
     }
 
-    fn lock_conn(&self) -> HareadResult<std::sync::MutexGuard<'_, Connection>> {
+    pub(crate) fn lock_conn(&self) -> HareadResult<std::sync::MutexGuard<'_, Connection>> {
         self.conn
             .lock()
             .map_err(|_| HareadError::StorageError("Database mutex poisoned".to_string()))
@@ -535,7 +544,7 @@ fn refresh_book_fts(conn: &Connection, book: &Book) -> HareadResult<()> {
     Ok(())
 }
 
-fn parse_dt(raw: String) -> DateTime<Utc> {
+pub(crate) fn parse_dt(raw: String) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(&raw)
         .map(|dt| dt.with_timezone(&Utc))
         .unwrap_or_else(|_| Utc::now())

@@ -4,29 +4,59 @@ import {
   Columns2,
   FileText,
   Maximize2,
+  MessageSquare,
   MoveHorizontal,
+  PenTool,
   ScrollText,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { type TocNode, buildHareadUrl, saveBookCover } from "../../lib/tauri";
+import {
+  applyAdaptiveTextLayerGapBridging,
+  capturePdfHighlightRange,
+  getPdfHighlightBoxStyle,
+  projectPdfPageHighlights,
+} from "../../lib/pdfInkEngine";
+import {
+  type Note,
+  type PdfHighlightRange,
+  type TocNode,
+  buildHareadUrl,
+  saveBookCover,
+} from "../../lib/tauri";
+import { PdfInkLayer, type PdfInkLayerHandle } from "./PdfInkLayer";
+import {
+  DEFAULT_INK_TOOL_STATE,
+  PdfInkToolbar,
+  type PdfInkToolState,
+} from "./PdfInkToolbar";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type PdfLayoutMode = "single" | "double" | "scroll";
 type PdfZoomMode = "fit-width" | "fit-page" | "custom";
 
+export interface PdfSelectionPayload {
+  text: string;
+  pageIndex: number;
+  pdfRange: PdfHighlightRange;
+  rect: { left: number; top: number; bottom: number; width: number };
+}
+
 interface PdfCanvasViewerProps {
   bookId: string;
   protocolOrigin: string;
   currentPage: number; // 0-based index
   hasCover: boolean;
+  notes?: Note[];
   onTotalPagesLoaded?: (total: number) => void;
   onOutlineLoaded?: (nodes: TocNode[]) => void;
   onChangePage?: (page: number) => void;
   onCoverSaved?: (coverHash: string) => void;
+  onTextSelected?: (payload: PdfSelectionPayload) => void;
+  onClickHighlightNote?: (note: Note) => void;
 }
 
 interface RawOutlineItem {
@@ -106,27 +136,52 @@ async function convertPdfOutline(
 }
 
 interface PdfPageSurfaceProps {
+  bookId: string;
   pdfDoc: pdfjsLib.PDFDocumentProxy;
   pageNumber: number; // 1-based
   scale: number;
   baseWidth: number;
   baseHeight: number;
   lazy?: boolean;
+  notes: Note[];
+  inkToolState: PdfInkToolState;
+  registerInkRef?: (
+    pageIndex: number,
+    handle: PdfInkLayerHandle | null,
+  ) => void;
+  onAutoActivatePen?: () => void;
+  onHistoryChange?: (
+    pageIndex: number,
+    canUndo: boolean,
+    canRedo: boolean,
+  ) => void;
+  onTextSelected?: (payload: PdfSelectionPayload) => void;
+  onClickHighlightNote?: (note: Note) => void;
   onRenderState?: (rendering: boolean) => void;
 }
 
 function PdfPageSurface({
+  bookId,
   pdfDoc,
   pageNumber,
   scale,
   baseWidth,
   baseHeight,
   lazy = false,
+  notes,
+  inkToolState,
+  registerInkRef,
+  onAutoActivatePen,
+  onHistoryChange,
+  onTextSelected,
+  onClickHighlightNote,
   onRenderState,
 }: PdfPageSurfaceProps) {
+  const pageIndex = pageNumber - 1;
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState<pdfjsLib.PageViewport | null>(null);
   const [shouldRender, setShouldRender] = useState(!lazy);
   const [renderedSize, setRenderedSize] = useState<{
     width: number;
@@ -179,41 +234,38 @@ function PdfPageSurface({
       .then(async (page) => {
         if (cancelled || !canvasRef.current) return;
         const dpr = window.devicePixelRatio || 1;
-        const viewport = page.getViewport({ scale });
-        const widthPx = Math.floor(viewport.width);
-        const heightPx = Math.floor(viewport.height);
+        const vp = page.getViewport({ scale });
+        const widthPx = Math.floor(vp.width);
+        const heightPx = Math.floor(vp.height);
 
+        setViewport(vp);
         setRenderedSize({ width: widthPx, height: heightPx });
 
         const canvas = canvasRef.current;
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
-        canvas.width = Math.floor(viewport.width * dpr);
-        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.width = Math.floor(vp.width * dpr);
+        canvas.height = Math.floor(vp.height * dpr);
         canvas.style.width = `${widthPx}px`;
         canvas.style.height = `${heightPx}px`;
 
         activeRender = page.render({
           canvasContext: ctx,
-          viewport,
+          viewport: vp,
           transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
           canvas,
         });
         await activeRender.promise;
         if (cancelled) return;
 
-        // Render native selectable TextLayer aligned to the exact viewport scale
         const textContainer = textLayerRef.current;
         if (textContainer) {
           textContainer.replaceChildren();
-          textContainer.style.setProperty(
-            "--scale-factor",
-            String(viewport.scale),
-          );
+          textContainer.style.setProperty("--scale-factor", String(vp.scale));
           textContainer.style.setProperty(
             "--total-scale-factor",
-            String(viewport.scale),
+            String(vp.scale),
           );
           textContainer.style.width = `${widthPx}px`;
           textContainer.style.height = `${heightPx}px`;
@@ -221,9 +273,13 @@ function PdfPageSurface({
           activeTextLayer = new pdfjsLib.TextLayer({
             textContentSource: page.streamTextContent(),
             container: textContainer,
-            viewport,
+            viewport: vp,
           });
           await activeTextLayer.render();
+          if (!cancelled) {
+            // Adaptive TextLayer line-height gap-bridging (applies on all OSes)
+            applyAdaptiveTextLayerGapBridging(textContainer);
+          }
         }
       })
       .catch((err: unknown) => {
@@ -246,10 +302,94 @@ function PdfPageSurface({
     };
   }, [pdfDoc, pageNumber, scale, shouldRender, onRenderState]);
 
+  const projectedHighlights = useMemo(() => {
+    if (!viewport || notes.length === 0) return [];
+    return projectPdfPageHighlights(notes, pageIndex, viewport);
+  }, [notes, pageIndex, viewport]);
+
+  const handleTextMouseUp = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (inkToolState.tool !== "read" || !viewport) return;
+      const wrapper = wrapperRef.current;
+      const textLayer = textLayerRef.current;
+      if (!wrapper || !textLayer) return;
+
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        // Simple click (no drag selection): hit-test projected PDF highlights cleanly
+        if (onClickHighlightNote && projectedHighlights.length > 0) {
+          const wRect = wrapper.getBoundingClientRect();
+          const lx = e.clientX - wRect.left;
+          const ly = e.clientY - wRect.top;
+          for (const hl of projectedHighlights) {
+            const hit = hl.rects.some(
+              (r) =>
+                lx >= r.left - 2 &&
+                lx <= r.left + r.width + 2 &&
+                ly >= r.top - 2 &&
+                ly <= r.top + r.height + 2,
+            );
+            if (hit) {
+              onClickHighlightNote(hl.note);
+              return;
+            }
+          }
+        }
+        return;
+      }
+      if (!onTextSelected) return;
+      const text = sel.toString().trim();
+      if (!text) return;
+
+    const range = sel.getRangeAt(0);
+    if (!textLayer.contains(range.commonAncestorContainer)) return;
+
+    const pdfRange = capturePdfHighlightRange(
+      range,
+      pageIndex,
+      wrapper,
+      viewport,
+    );
+    if (!pdfRange) return;
+
+    const bounding = range.getBoundingClientRect();
+    onTextSelected({
+      text,
+      pageIndex,
+      pdfRange,
+      rect: {
+        left: bounding.left,
+        top: bounding.top,
+        bottom: bounding.bottom,
+        width: bounding.width,
+      },
+    });
+  }, [inkToolState.tool, onClickHighlightNote, onTextSelected, pageIndex, projectedHighlights, viewport]);
+
+  const handleInkRef = useCallback(
+    (handle: PdfInkLayerHandle | null) => {
+      registerInkRef?.(pageIndex, handle);
+    },
+    [pageIndex, registerInkRef],
+  );
+
+  const handleHistoryChange = useCallback(
+    (canUndo: boolean, canRedo: boolean) => {
+      onHistoryChange?.(pageIndex, canUndo, canRedo);
+    },
+    [onHistoryChange, pageIndex],
+  );
+
   return (
     <div
       ref={wrapperRef}
-      data-pdf-page={pageNumber - 1}
+      data-pdf-page={pageIndex}
+      onPointerDown={(e) => {
+        // Stylus auto-switch even when touching the TextLayer in Read Mode
+        if (inkToolState.tool === "read" && e.pointerType === "pen") {
+          onAutoActivatePen?.();
+        }
+      }}
       className="relative shrink-0 overflow-hidden rounded border bg-white shadow-lg"
       style={{
         width: `${renderedSize.width}px`,
@@ -260,7 +400,82 @@ function PdfPageSurface({
       {shouldRender ? (
         <>
           <canvas ref={canvasRef} className="block" />
-          <div ref={textLayerRef} className="hr-pdf-text-layer" />
+
+          {/* Zoom-invariant PDF Text Highlights visual layer (z-[1], pointer-events-none — never blocks TextLayer) */}
+          {projectedHighlights.length > 0 && (
+            <div className="pointer-events-none absolute inset-0 z-[1]">
+              {projectedHighlights.map((hl) => (
+                <div key={hl.note.id}>
+                  {hl.rects.map((r, i) => (
+                    <div
+                      key={`${hl.note.id}-${i}`}
+                      className="pointer-events-none absolute"
+                      style={{
+                        left: `${r.left}px`,
+                        top: `${r.top}px`,
+                        width: `${r.width}px`,
+                        height: `${r.height}px`,
+                        ...getPdfHighlightBoxStyle(
+                          hl.note.highlight_style,
+                          hl.note.color_hex,
+                        ),
+                      }}
+                    />
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div
+            ref={textLayerRef}
+            onMouseUp={handleTextMouseUp}
+            className="hr-pdf-text-layer"
+            style={{
+              pointerEvents: inkToolState.tool === "read" ? "auto" : "none",
+            }}
+          />
+
+          {/* Interactive PDF Note Badges mounted in sibling z-[4] overlay above TextLayer */}
+          {projectedHighlights.some((hl) => hl.badgePos) && (
+            <div className="pointer-events-none absolute inset-0 z-[4]">
+              {projectedHighlights.map((hl) =>
+                hl.badgePos ? (
+                  <button
+                    key={`badge-${hl.note.id}`}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onClickHighlightNote?.(hl.note);
+                    }}
+                    title={hl.note.note_content}
+                    className="pointer-events-auto absolute flex h-4.5 w-4.5 items-center justify-center rounded-full border shadow-sm transition-transform hover:scale-110"
+                    style={{
+                      left: `${hl.badgePos.left}px`,
+                      top: `${hl.badgePos.top}px`,
+                      backgroundColor: "var(--hr-elevated)",
+                      borderColor: hl.note.color_hex,
+                      color: "var(--hr-accent)",
+                    }}
+                  >
+                    <MessageSquare className="h-2.5 w-2.5" />
+                  </button>
+                ) : null,
+              )}
+            </div>
+          )}
+
+          {/* Vector Ink Canvas Overlay (enabled on ALL PDFs, crisp DPR, zero drift) */}
+          <PdfInkLayer
+            ref={handleInkRef}
+            bookId={bookId}
+            pageIndex={pageIndex}
+            widthPx={renderedSize.width}
+            heightPx={renderedSize.height}
+            toolState={inkToolState}
+            onAutoActivatePen={onAutoActivatePen}
+            onHistoryChange={handleHistoryChange}
+          />
         </>
       ) : (
         <div
@@ -282,14 +497,18 @@ export function PdfCanvasViewer({
   protocolOrigin,
   currentPage,
   hasCover,
+  notes = [],
   onTotalPagesLoaded,
   onOutlineLoaded,
   onChangePage,
   onCoverSaved,
+  onTextSelected,
+  onClickHighlightNote,
 }: PdfCanvasViewerProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const coverAttemptedRef = useRef<Set<string>>(new Set());
   const internalScrollPageRef = useRef<number | null>(null);
+  const inkRefsMap = useRef<Map<number, PdfInkLayerHandle>>(new Map());
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [baseSize, setBaseSize] = useState<{ width: number; height: number }>({
@@ -309,7 +528,90 @@ export function PdfCanvasViewer({
   const [error, setError] = useState<string | null>(null);
   const [rendering, setRendering] = useState<boolean>(false);
 
-  // Measure PDF stage container for responsive Fit Width / Fit Page
+  // PDF Vector Ink toolbar state (available on ALL PDFs!)
+  const [inkToolbarOpen, setInkToolbarOpen] = useState(false);
+  const [inkToolState, setInkToolState] = useState<PdfInkToolState>(
+    DEFAULT_INK_TOOL_STATE,
+  );
+  const [historyByPage, setHistoryByPage] = useState<
+    Record<number, { canUndo: boolean; canRedo: boolean }>
+  >({});
+
+  const registerInkRef = useCallback(
+    (pageIdx: number, handle: PdfInkLayerHandle | null) => {
+      if (handle) {
+        inkRefsMap.current.set(pageIdx, handle);
+      } else {
+        inkRefsMap.current.delete(pageIdx);
+      }
+    },
+    [],
+  );
+
+  const handleHistoryChange = useCallback(
+    (pageIdx: number, canUndo: boolean, canRedo: boolean) => {
+      setHistoryByPage((prev) => {
+        const cur = prev[pageIdx];
+        if (cur && cur.canUndo === canUndo && cur.canRedo === canRedo) {
+          return prev;
+        }
+        return { ...prev, [pageIdx]: { canUndo, canRedo } };
+      });
+    },
+    [],
+  );
+
+  const handleAutoActivatePen = useCallback(() => {
+    setInkToolbarOpen(true);
+    setInkToolState((prev) => ({
+      ...prev,
+      tool: prev.tool === "read" ? "pen" : prev.tool,
+    }));
+  }, []);
+
+  const currentHistory = historyByPage[currentPage] ?? {
+    canUndo: false,
+    canRedo: false,
+  };
+
+  const handleUndo = useCallback(() => {
+    inkRefsMap.current.get(currentPage)?.undo();
+  }, [currentPage]);
+
+  const handleRedo = useCallback(() => {
+    inkRefsMap.current.get(currentPage)?.redo();
+  }, [currentPage]);
+
+  const handleClearPage = useCallback(() => {
+    inkRefsMap.current.get(currentPage)?.clearPage();
+  }, [currentPage]);
+
+  // Ctrl+Z / Ctrl+Y shortcuts when ink mode is open
+  useEffect(() => {
+    if (!inkToolbarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleRedo, handleUndo, inkToolbarOpen]);
+
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -325,7 +627,6 @@ export function PdfCanvasViewer({
     return () => ro.disconnect();
   }, []);
 
-  // Load PDF document, extract native outline TOC, and generate cover thumbnail if missing
   useEffect(() => {
     let cancelled = false;
     setError(null);
@@ -343,7 +644,6 @@ export function PdfCanvasViewer({
         setPdfDoc(doc);
         onTotalPagesLoaded?.(doc.numPages);
 
-        // Fetch page 1 intrinsic dimensions + auto-generate cover thumbnail when absent
         try {
           const page1 = await doc.getPage(1);
           if (cancelled) return;
@@ -376,10 +676,9 @@ export function PdfCanvasViewer({
             }
           }
         } catch {
-          // Non-fatal: fallback dimensions already initialized
+          // Non-fatal
         }
 
-        // Extract native PDF bookmark outline into TocNode[]
         try {
           const rawOutline = await doc.getOutline();
           if (!cancelled && rawOutline && rawOutline.length > 0) {
@@ -392,7 +691,7 @@ export function PdfCanvasViewer({
             }
           }
         } catch {
-          // Outline optional in PDFs
+          // Optional outline
         }
       })
       .catch((err: unknown) => {
@@ -443,7 +742,6 @@ export function PdfCanvasViewer({
     [currentPage, totalPages, startFromEven],
   );
 
-  // Double-spread keyboard navigation override
   useEffect(() => {
     if (layoutMode !== "double" || !onChangePage || totalPages <= 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -482,7 +780,6 @@ export function PdfCanvasViewer({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [currentPage, layoutMode, onChangePage, startFromEven, totalPages]);
 
-  // Continuous Scroll: sync external page jumps (TOC / scrubber) to scroll position
   useEffect(() => {
     if (layoutMode !== "scroll" || !stageRef.current) return;
     if (internalScrollPageRef.current === currentPage) {
@@ -497,7 +794,6 @@ export function PdfCanvasViewer({
     }
   }, [currentPage, layoutMode, pdfDoc]);
 
-  // Continuous Scroll: update currentPage as user scrolls down pages
   const handleContinuousScroll = useCallback(() => {
     if (layoutMode !== "scroll" || !stageRef.current || !onChangePage) return;
     const stage = stageRef.current;
@@ -594,11 +890,45 @@ export function PdfCanvasViewer({
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={() => {
+              setInkToolbarOpen((open) => {
+                const next = !open;
+                if (!next) {
+                  setInkToolState((s) => ({ ...s, tool: "read" }));
+                } else {
+                  setInkToolState((s) => ({
+                    ...s,
+                    tool: s.tool === "read" ? "pen" : s.tool,
+                  }));
+                }
+                return next;
+              });
+            }}
+            title="Mode Anotasi Tinta & Bentuk Vektor (Tersedia untuk semua PDF)"
+            className="ml-1.5 flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
+            style={{
+              backgroundColor: inkToolbarOpen
+                ? "var(--hr-selected)"
+                : "transparent",
+              borderColor: inkToolbarOpen
+                ? "var(--hr-accent)"
+                : "var(--hr-border)",
+              color: inkToolbarOpen
+                ? "var(--hr-accent)"
+                : "var(--hr-text-muted)",
+            }}
+          >
+            <PenTool className="h-3 w-3" />
+            <span>Tinta PDF</span>
+          </button>
+
           <span
-            className="ml-2 hidden text-[11px] lg:inline"
+            className="ml-2 hidden text-[11px] xl:inline"
             style={{ color: "var(--hr-text-faint)" }}
           >
-            PDF Canvas + TextLayer {rendering ? "• Rendering..." : ""}
+            {rendering ? "Rendering..." : ""}
           </span>
         </div>
 
@@ -677,6 +1007,21 @@ export function PdfCanvasViewer({
         </div>
       </div>
 
+      {/* PDF Vector Ink Toolbar */}
+      {inkToolbarOpen && (
+        <PdfInkToolbar
+          state={inkToolState}
+          canUndo={currentHistory.canUndo}
+          canRedo={currentHistory.canRedo}
+          onChange={(patch) =>
+            setInkToolState((prev) => ({ ...prev, ...patch }))
+          }
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onClearPage={handleClearPage}
+        />
+      )}
+
       <div
         ref={stageRef}
         onScroll={layoutMode === "scroll" ? handleContinuousScroll : undefined}
@@ -705,12 +1050,20 @@ export function PdfCanvasViewer({
             {Array.from({ length: totalPages }, (_, idx) => (
               <PdfPageSurface
                 key={idx}
+                bookId={bookId}
                 pdfDoc={pdfDoc}
                 pageNumber={idx + 1}
                 scale={effectiveScale}
                 baseWidth={baseSize.width}
                 baseHeight={baseSize.height}
                 lazy
+                notes={notes}
+                inkToolState={inkToolState}
+                registerInkRef={registerInkRef}
+                onAutoActivatePen={handleAutoActivatePen}
+                onHistoryChange={handleHistoryChange}
+                onTextSelected={onTextSelected}
+                onClickHighlightNote={onClickHighlightNote}
               />
             ))}
           </div>
@@ -719,22 +1072,38 @@ export function PdfCanvasViewer({
             {spreadPages.map((pageIdx) => (
               <PdfPageSurface
                 key={pageIdx}
+                bookId={bookId}
                 pdfDoc={pdfDoc}
                 pageNumber={pageIdx + 1}
                 scale={effectiveScale}
                 baseWidth={baseSize.width}
                 baseHeight={baseSize.height}
+                notes={notes}
+                inkToolState={inkToolState}
+                registerInkRef={registerInkRef}
+                onAutoActivatePen={handleAutoActivatePen}
+                onHistoryChange={handleHistoryChange}
+                onTextSelected={onTextSelected}
+                onClickHighlightNote={onClickHighlightNote}
                 onRenderState={setRendering}
               />
             ))}
           </div>
         ) : (
           <PdfPageSurface
+            bookId={bookId}
             pdfDoc={pdfDoc}
             pageNumber={Math.min(Math.max(currentPage + 1, 1), totalPages)}
             scale={effectiveScale}
             baseWidth={baseSize.width}
             baseHeight={baseSize.height}
+            notes={notes}
+            inkToolState={inkToolState}
+            registerInkRef={registerInkRef}
+            onAutoActivatePen={handleAutoActivatePen}
+            onHistoryChange={handleHistoryChange}
+            onTextSelected={onTextSelected}
+            onClickHighlightNote={onClickHighlightNote}
             onRenderState={setRendering}
           />
         )}

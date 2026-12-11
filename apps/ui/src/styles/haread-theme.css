@@ -111,20 +111,69 @@ body,
     color: inherit;
 }
 
-/* Reflowable book prose styling (strictly preserves DOM text offsets for Phase 2 highlights) */
+/* Reflowable book prose styling (strictly preserves DOM text offsets for Anti-Drift highlights) */
 .hr-reader-prose {
     user-select: text;
     -webkit-user-select: text;
-    color: var(--hr-text);
+    color: var(--hr-reader-fg, var(--hr-text));
     overflow-wrap: break-word;
     word-break: break-word;
+}
+
+/* Hide EPUB3 semantic footnote <aside> inline blocks cleanly (extracted in FootnotePopover) */
+.hr-reader-prose aside[epub\:type*="footnote"],
+.hr-reader-prose aside[epub\:type*="endnote"],
+.hr-reader-prose aside[epub\:type*="rearnote"],
+.hr-reader-prose aside[role="doc-footnote"] {
+    display: none !important;
+}
+
+/* Phase 2 Reading Aids CSS */
+.hr-bionic-bold {
+    font-weight: 700;
+}
+
+.hr-text-rule-delete {
+    font-size: 0 !important;
+    line-height: 0 !important;
+    color: transparent !important;
+}
+
+.hr-text-rule-replace {
+    font-size: 0 !important;
+    color: transparent !important;
+}
+
+.hr-text-rule-replace::after {
+    content: attr(data-replacement);
+    font-size: var(--hr-prose-font-size, 18px);
+    color: var(--hr-reader-fg, var(--hr-text));
+}
+
+.hr-text-rule-highlight {
+    background-color: rgba(254, 243, 205, 0.55);
+    border-radius: 2px;
+    padding: 0 1px;
+}
+
+/* In-Place Paragraph Focus Mode: dims sibling blocks while keeping active block crisp */
+.hr-focus-mode > p,
+.hr-focus-mode > blockquote,
+.hr-focus-mode > li,
+.hr-focus-mode > div > p {
+    opacity: 0.24;
+    transition: opacity 150ms ease;
+}
+
+.hr-focus-mode .hr-focus-active {
+    opacity: 1 !important;
 }
 
 .hr-reader-prose h1,
 .hr-reader-prose h2,
 .hr-reader-prose h3,
 .hr-reader-prose h4 {
-    color: var(--hr-text);
+    color: var(--hr-reader-fg, var(--hr-text));
     font-weight: 600;
     line-height: 1.3;
     margin-top: 1.4em;
@@ -147,6 +196,7 @@ body,
 .hr-reader-prose p {
     margin-top: 0;
     margin-bottom: var(--hr-paragraph-gap, 12px);
+    text-indent: var(--hr-paragraph-indent, 0);
 }
 
 .hr-reader-prose blockquote {
