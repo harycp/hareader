@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Archive,
+  ChevronRight,
   Download,
   Globe,
   History,
@@ -59,6 +60,36 @@ const WEB_SEARCH_PRESETS = [
   { label: "Kagi", url: "https://kagi.com/search?q={query}" },
 ];
 
+const THEME_CARDS: {
+  id: AppTheme;
+  label: string;
+  bg: string;
+  surface: string;
+  fg: string;
+}[] = [
+  {
+    id: "obsidian_dark",
+    label: "Obsidian Dark",
+    bg: "#18181a",
+    surface: "#202023",
+    fg: "#ececef",
+  },
+  {
+    id: "paper_light",
+    label: "Paper Light",
+    bg: "#f6f6f4",
+    surface: "#eeeeea",
+    fg: "#1c1c1e",
+  },
+  {
+    id: "warm_sepia",
+    label: "Warm Sepia",
+    bg: "#f3ede2",
+    surface: "#eae2d3",
+    fg: "#2c241d",
+  },
+];
+
 function formatBytes(b: number): string {
   if (b < 1024) return `${b} B`;
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
@@ -115,7 +146,7 @@ export function SettingsPanel({
     try {
       const snap = await createSnapshot();
       if (snap) {
-        onStatus(`Snapshot lokal dibuat: ${snap.file_name}`);
+        onStatus(`Titik pulih dibuat: ${snap.file_name}`);
         await loadSnapshots();
       }
     } finally {
@@ -126,7 +157,7 @@ export function SettingsPanel({
   const handleRestoreSnapshot = async (fileName: string) => {
     if (
       !window.confirm(
-        `Pulihkan database dari snapshot ${fileName}? Snapshot pengaman otomatis akan dibuat terlebih dahulu.`,
+        `Pulihkan perpustakaan dari titik pulih ${fileName}? Cadangan pengaman akan dibuat otomatis terlebih dahulu.`,
       )
     ) {
       return;
@@ -139,7 +170,7 @@ export function SettingsPanel({
         onRefreshLibrary(),
         onRefreshFonts(),
       ]);
-      onStatus(`Database dipulihkan dari snapshot ${fileName}.`);
+      onStatus(`Perpustakaan dipulihkan dari ${fileName}.`);
     } catch (err) {
       onStatus(`Gagal memulihkan snapshot: ${String(err)}`);
     } finally {
@@ -150,7 +181,7 @@ export function SettingsPanel({
   const handleDeleteSnapshot = async (fileName: string) => {
     await deleteSnapshot(fileName);
     await loadSnapshots();
-    onStatus(`Snapshot ${fileName} dihapus.`);
+    onStatus(`Titik pulih ${fileName} dihapus.`);
   };
 
   const handleImportFont = async () => {
@@ -159,10 +190,10 @@ export function SettingsPanel({
       const added = await pickAndImportFont();
       if (added) {
         await onRefreshFonts();
-        onStatus(`Font "${added.family_name}" berhasil diimpor ke LocalVault.`);
+        onStatus(`Font "${added.family_name}" berhasil ditambahkan.`);
       }
     } catch (err) {
-      onStatus(`Gagal impor font: ${String(err)}`);
+      onStatus(`Gagal mengimpor font: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -217,7 +248,7 @@ export function SettingsPanel({
         `Paket .hdz berhasil diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
       );
     } catch (err) {
-      onStatus(`Gagal impor .hdz: ${String(err)}`);
+      onStatus(`Gagal mengimpor .hdz: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -245,10 +276,10 @@ export function SettingsPanel({
     try {
       const bytes = await exportFullBackup();
       if (bytes !== null) {
-        onStatus(`Full Vault Backup disimpan (${formatBytes(bytes)}).`);
+        onStatus(`Cadangan perpustakaan disimpan (${formatBytes(bytes)}).`);
       }
     } catch (err) {
-      onStatus(`Gagal membuat backup penuh: ${String(err)}`);
+      onStatus(`Gagal membuat cadangan penuh: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -257,7 +288,7 @@ export function SettingsPanel({
   const handleRestoreFullBackup = async () => {
     if (
       !window.confirm(
-        "Pulihkan seluruh LocalVault dari arsip backup ZIP? Data saat ini akan digantikan setelah snapshot pengaman dibuat.",
+        "Pulihkan seluruh perpustakaan dari arsip cadangan ZIP? Data saat ini akan digantikan setelah cadangan pengaman dibuat.",
       )
     ) {
       return;
@@ -271,74 +302,76 @@ export function SettingsPanel({
           onRefreshLibrary(),
           onRefreshFonts(),
         ]);
-        onStatus("Full Vault Backup berhasil dipulihkan.");
+        onStatus("Cadangan penuh berhasil dipulihkan.");
       }
     } catch (err) {
-      onStatus(`Gagal memulihkan Full Backup: ${String(err)}`);
+      onStatus(`Gagal memulihkan cadangan penuh: ${String(err)}`);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5 pb-8 text-xs">
-      <h1 className="text-base font-semibold">
-        Pengaturan & Portabilitas haread
-      </h1>
+    <div className="mx-auto max-w-3xl space-y-6 pb-10">
+      <div>
+        <h1 className="text-xl font-semibold">Pengaturan</h1>
+        <p className="mt-1 text-sm" style={{ color: "var(--hr-text-muted)" }}>
+          Tampilan, target baca, font kustom, dan cadangan perpustakaan.
+        </p>
+      </div>
 
-      {/* 1. Workspace Theme, Reading Goal & Web Search Engine */}
-      <section
-        className="space-y-4 rounded-md border p-4"
-        style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
-        }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="font-semibold">Tema Antarmuka</div>
-            <div style={{ color: "var(--hr-text-muted)" }}>
-              Tersimpan otomatis di SQLite lokal.
-            </div>
-          </div>
-          <div className="flex gap-1.5">
-            {(
-              [
-                { id: "obsidian_dark", label: "Obsidian Dark" },
-                { id: "paper_light", label: "Paper Light" },
-                { id: "warm_sepia", label: "Warm Sepia" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onSetTheme(opt.id)}
-                className="rounded border px-2.5 py-1 text-[11px]"
-                style={{
-                  backgroundColor:
-                    theme === opt.id ? "var(--hr-selected)" : "var(--hr-bg)",
-                  borderColor:
-                    theme === opt.id ? "var(--hr-accent)" : "var(--hr-border)",
-                  color:
-                    theme === opt.id
-                      ? "var(--hr-accent)"
-                      : "var(--hr-text-muted)",
-                }}
-              >
-                {opt.label}
-              </button>
-            ))}
+      {/* 1. Tampilan & Kebiasaan */}
+      <section className="hr-card space-y-5 rounded-2xl p-5">
+        <div>
+          <div className="text-sm font-semibold">Tema Antarmuka</div>
+          <p
+            className="mt-0.5 text-xs"
+            style={{ color: "var(--hr-text-muted)" }}
+          >
+            Pilih palet warna ruang kerja dan pustaka Anda.
+          </p>
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {THEME_CARDS.map((opt) => {
+              const active = theme === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSetTheme(opt.id)}
+                  className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-all"
+                  style={{
+                    backgroundColor: opt.bg,
+                    color: opt.fg,
+                    boxShadow: active
+                      ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
+                      : "inset 0 0 0 1px rgba(128,128,128,0.22)",
+                  }}
+                >
+                  <span
+                    className="h-5 w-5 shrink-0 rounded-full border"
+                    style={{
+                      backgroundColor: opt.surface,
+                      borderColor: "rgba(128,128,128,0.3)",
+                    }}
+                  />
+                  <span className="text-xs font-medium">{opt.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"
+          className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
           style={{ borderColor: "var(--hr-border-subtle)" }}
         >
           <div>
-            <div className="font-semibold">Target Baca Harian</div>
-            <div style={{ color: "var(--hr-text-muted)" }}>
-              Digunakan pada cincin progres di Dashboard Statistik.
+            <div className="text-sm font-semibold">Target Baca Harian</div>
+            <div
+              className="mt-0.5 text-xs"
+              style={{ color: "var(--hr-text-muted)" }}
+            >
+              Ditampilkan pada kartu target di Statistik Baca.
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -353,30 +386,27 @@ export function SettingsPanel({
                   daily_goal_minutes: Math.max(5, Number(e.target.value) || 30),
                 })
               }
-              className="font-mono-hr w-20 rounded border px-2 py-1 text-right outline-none"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-text)",
-              }}
+              className="hr-input h-9 w-20 px-3 text-right text-sm tabular-nums"
             />
-            <span style={{ color: "var(--hr-text-muted)" }}>menit / hari</span>
+            <span className="text-xs" style={{ color: "var(--hr-text-muted)" }}>
+              menit / hari
+            </span>
           </div>
         </div>
 
-        {/* Configurable Web Search Engine */}
+        {/* Web Search Engine */}
         <div
-          className="space-y-2 border-t pt-3"
+          className="space-y-3 border-t pt-4"
           style={{ borderColor: "var(--hr-border-subtle)" }}
         >
-          <div className="flex items-center gap-1.5 font-semibold">
+          <div className="flex items-center gap-2 text-sm font-semibold">
             <Globe
-              className="h-3.5 w-3.5"
-              style={{ color: "var(--hr-accent)" }}
+              className="h-4 w-4"
+              style={{ color: "var(--hr-text-muted)" }}
             />
-            <span>Mesin Pencari Web (Aksi Seleksi)</span>
+            <span>Mesin Pencari Web</span>
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-1.5">
             {WEB_SEARCH_PRESETS.map((preset) => {
               const active = searchUrlDraft === preset.url;
               return (
@@ -388,15 +418,12 @@ export function SettingsPanel({
                     onUpdateSettings({ web_search_url: preset.url });
                     onStatus(`Mesin pencari web diatur ke ${preset.label}.`);
                   }}
-                  className="rounded border px-2 py-0.5 text-[10px]"
+                  className="hr-pill-btn h-7 px-3 text-xs"
+                  data-active={active}
                   style={{
                     backgroundColor: active
                       ? "var(--hr-selected)"
                       : "var(--hr-bg)",
-                    borderColor: active
-                      ? "var(--hr-accent)"
-                      : "var(--hr-border)",
-                    color: active ? "var(--hr-accent)" : "var(--hr-text-muted)",
                   }}
                 >
                   {preset.label}
@@ -404,17 +431,12 @@ export function SettingsPanel({
               );
             })}
           </div>
-          <div className="flex gap-1.5">
+          <div className="flex gap-2">
             <input
               value={searchUrlDraft}
               onChange={(e) => setSearchUrlDraft(e.target.value)}
               placeholder="https://www.google.com/search?q={query}"
-              className="font-mono-hr flex-1 rounded border px-2.5 py-1 text-[11px] outline-none"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-text)",
-              }}
+              className="hr-input h-9 flex-1 px-3 text-xs"
             />
             <button
               type="button"
@@ -424,12 +446,7 @@ export function SettingsPanel({
                 onUpdateSettings({ web_search_url: trimmed });
                 onStatus("URL mesin pencari web disimpan.");
               }}
-              className="rounded border px-2.5 py-1 text-[11px]"
-              style={{
-                backgroundColor: "var(--hr-selected)",
-                borderColor: "var(--hr-accent)",
-                color: "var(--hr-accent)",
-              }}
+              className="hr-btn-primary-sm h-9 px-4"
             >
               Simpan
             </button>
@@ -437,58 +454,44 @@ export function SettingsPanel({
         </div>
 
         <div
-          className="border-t pt-3"
+          className="border-t pt-4"
           style={{ borderColor: "var(--hr-border-subtle)" }}
         >
-          <div className="font-semibold">Lokasi LocalVault</div>
-          <code
-            className="font-mono-hr mt-1 block rounded border px-2.5 py-1.5 text-[11px]"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border)",
-              color: "var(--hr-text-muted)",
-            }}
+          <div className="text-sm font-semibold">Lokasi Penyimpanan</div>
+          <div
+            className="hr-card-inset mt-2 truncate px-3.5 py-2.5 text-xs select-text"
+            style={{ color: "var(--hr-text-muted)" }}
+            title={appInfo?.vault_path ?? ""}
           >
-            {appInfo?.vault_path ?? "..."}
-          </code>
+            {appInfo?.vault_path ?? "…"}
+          </div>
         </div>
       </section>
 
-      {/* 2. Data Portability: 6-Format Annotations, .hdz Packages, Full Vault Backup */}
-      <section
-        className="space-y-3 rounded-md border p-4"
-        style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
-        }}
-      >
-        <div className="flex items-center gap-1.5 font-semibold">
-          <Package className="h-4 w-4" style={{ color: "var(--hr-accent)" }} />
-          <span>Portabilitas Data, Paket .hdz & Backup Penuh</span>
+      {/* 2. Portabilitas Data, Paket .hdz & Cadangan Penuh */}
+      <section className="hr-card space-y-4 rounded-2xl p-5">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <Package
+            className="h-4 w-4"
+            style={{ color: "var(--hr-text-muted)" }}
+          />
+          <span>Ekspor, Paket .hdz & Cadangan</span>
         </div>
 
-        {/* .hdz MD5 Duplicate Conflict Choice Banner */}
         {pendingHdzConflict && (
           <div
-            className="space-y-2 rounded-md border p-3"
-            style={{
-              backgroundColor: "var(--hr-elevated)",
-              borderColor: "var(--hr-amber)",
-            }}
+            className="hr-card-inset space-y-2.5 rounded-xl p-4 text-xs"
+            style={{ borderColor: "var(--hr-amber)" }}
           >
             <div className="font-semibold" style={{ color: "var(--hr-amber)" }}>
-              Buku Duplikat Terdeteksi di Perpustakaan (MD5 Sama)
+              Buku ini sudah ada di perpustakaan
             </div>
-            <p
-              className="text-[11px]"
-              style={{ color: "var(--hr-text-muted)" }}
-            >
+            <p style={{ color: "var(--hr-text-muted)" }}>
               Paket <strong>{pendingHdzConflict.book_title}</strong> (
               {pendingHdzConflict.notes_count} catatan,{" "}
               {pendingHdzConflict.bookmarks_count} bookmark,{" "}
-              {pendingHdzConflict.vocab_count} kosakata) cocok dengan buku{" "}
-              <strong>{pendingHdzConflict.existing_book_title}</strong> yang
-              sudah ada.
+              {pendingHdzConflict.vocab_count} kosakata) cocok dengan{" "}
+              <strong>{pendingHdzConflict.existing_book_title}</strong>.
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
               <button
@@ -497,14 +500,9 @@ export function SettingsPanel({
                 onClick={() =>
                   void executeHdzImport(pendingHdzConflict.source_path, "merge")
                 }
-                className="rounded border px-3 py-1 text-[11px] font-medium"
-                style={{
-                  backgroundColor: "var(--hr-selected)",
-                  borderColor: "var(--hr-accent)",
-                  color: "var(--hr-accent)",
-                }}
+                className="hr-btn-primary-sm"
               >
-                Gabungkan (Merge Catatan & Gaya)
+                Gabungkan Catatan
               </button>
               <button
                 type="button"
@@ -512,23 +510,14 @@ export function SettingsPanel({
                 onClick={() =>
                   void executeHdzImport(pendingHdzConflict.source_path, "skip")
                 }
-                className="rounded border px-3 py-1 text-[11px]"
-                style={{
-                  backgroundColor: "var(--hr-bg)",
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-text-muted)",
-                }}
+                className="hr-pill-btn"
               >
-                Lewati (Skip)
+                Lewati
               </button>
               <button
                 type="button"
                 onClick={() => setPendingHdzConflict(null)}
-                className="rounded border px-2.5 py-1 text-[11px]"
-                style={{
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-text-faint)",
-                }}
+                className="hr-btn-ghost"
               >
                 Batal
               </button>
@@ -536,158 +525,106 @@ export function SettingsPanel({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-          <div
-            className="space-y-2 rounded border p-3"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border-subtle)",
-            }}
-          >
-            <div className="font-medium">Ekspor / Impor Catatan (6 Format)</div>
-            <div className="flex flex-wrap gap-1">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="hr-card-inset space-y-3 rounded-xl p-4">
+            <div className="text-xs font-semibold">Ekspor & Impor Catatan</div>
+            <div className="hr-segment flex-wrap">
               {(["md", "pdf", "html", "json", "csv", "txt"] as const).map(
                 (f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => setExportFmt(f)}
-                    className="font-mono-hr rounded border px-2 py-0.5 text-[10px] uppercase"
-                    style={{
-                      backgroundColor:
-                        exportFmt === f
-                          ? "var(--hr-selected)"
-                          : "var(--hr-surface)",
-                      borderColor:
-                        exportFmt === f
-                          ? "var(--hr-accent)"
-                          : "var(--hr-border)",
-                      color:
-                        exportFmt === f
-                          ? "var(--hr-accent)"
-                          : "var(--hr-text-muted)",
-                    }}
+                    className="hr-segment-btn px-2.5 uppercase"
+                    data-active={exportFmt === f}
                   >
                     {f}
                   </button>
                 ),
               )}
             </div>
-            <div className="flex gap-1.5 pt-1">
+            <div className="flex flex-wrap gap-2 pt-0.5">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleExportAllAnnotations()}
-                className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px]"
-                style={{
-                  backgroundColor: "var(--hr-selected)",
-                  borderColor: "var(--hr-accent)",
-                  color: "var(--hr-accent)",
-                }}
+                className="hr-btn-primary-sm"
               >
-                <Download className="h-3 w-3" />
+                <Download className="h-3.5 w-3.5" />
                 <span>Ekspor {exportFmt.toUpperCase()}</span>
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleImportAnnotations()}
-                className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px]"
-                style={{
-                  backgroundColor: "var(--hr-surface)",
-                  borderColor: "var(--hr-border)",
-                }}
+                className="hr-pill-btn"
+                style={{ color: "var(--hr-text)" }}
               >
-                <Upload className="h-3 w-3" />
+                <Upload className="h-3.5 w-3.5" />
                 <span>Impor JSON/CSV</span>
               </button>
             </div>
           </div>
 
-          <div
-            className="space-y-2 rounded border p-3"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border-subtle)",
-            }}
-          >
-            <div className="font-medium">
-              Paket Buku Portabel (.hdz) & Vault ZIP
+          <div className="hr-card-inset space-y-3 rounded-xl p-4">
+            <div className="text-xs font-semibold">
+              Paket Buku (.hdz) & Cadangan ZIP
             </div>
             <p
-              className="text-[11px]"
+              className="text-xs leading-relaxed"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Impor paket <code>.hdz</code> secara atomik (buku + cover +
-              catatan + kosakata + tinta PDF + gaya), atau cadangkan seluruh
-              LocalVault.
+              Pindahkan buku beserta sampul, catatan, kosakata, dan gaya dalam
+              satu berkas .hdz, atau cadangkan seluruh perpustakaan.
             </p>
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
+            <div className="flex flex-wrap gap-2 pt-0.5">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleImportHdz()}
-                className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px]"
-                style={{
-                  backgroundColor: "var(--hr-selected)",
-                  borderColor: "var(--hr-accent)",
-                  color: "var(--hr-accent)",
-                }}
+                className="hr-btn-primary-sm"
               >
-                <Upload className="h-3 w-3" />
+                <Upload className="h-3.5 w-3.5" />
                 <span>Impor .hdz</span>
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleFullBackup()}
-                className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px]"
-                style={{
-                  backgroundColor: "var(--hr-surface)",
-                  borderColor: "var(--hr-border)",
-                }}
+                className="hr-pill-btn"
+                style={{ color: "var(--hr-text)" }}
               >
-                <Archive className="h-3 w-3" />
-                <span>Backup Vault</span>
+                <Archive className="h-3.5 w-3.5" />
+                <span>Cadangkan</span>
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleRestoreFullBackup()}
-                className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px]"
-                style={{
-                  backgroundColor: "var(--hr-surface)",
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-amber)",
-                }}
+                className="hr-pill-btn"
+                style={{ color: "var(--hr-amber)" }}
               >
-                <RotateCcw className="h-3 w-3" />
-                <span>Pulihkan Vault</span>
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Pulihkan</span>
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 3. Auto-Snapshots Manager (WAL-safe VACUUM INTO) */}
-      <section
-        className="space-y-3 rounded-md border p-4"
-        style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
-        }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 font-semibold">
+      {/* 3. Titik Pulih (Snapshot) */}
+      <section className="hr-card space-y-3.5 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold">
             <History className="h-4 w-4" style={{ color: "var(--hr-green)" }} />
-            <span>Auto-Snapshot Database (WAL-Safe)</span>
+            <span>Titik Pulih Otomatis</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <label
-              className="flex items-center gap-1.5 text-[11px]"
+              className="flex items-center gap-2 text-xs"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              <span>Batas Simpan:</span>
+              <span>Batas simpan</span>
               <input
                 type="number"
                 min={3}
@@ -701,52 +638,42 @@ export function SettingsPanel({
                     ),
                   })
                 }
-                className="font-mono-hr w-14 rounded border px-1.5 py-0.5 text-right outline-none"
-                style={{
-                  backgroundColor: "var(--hr-bg)",
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-text)",
-                }}
+                className="hr-input h-8 w-16 px-2.5 text-right text-xs tabular-nums"
               />
             </label>
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleCreateSnapshot()}
-              className="rounded border px-2.5 py-1 text-[11px] font-medium"
+              className="hr-pill-btn"
               style={{
-                backgroundColor: "var(--hr-selected)",
-                borderColor: "var(--hr-accent)",
-                color: "var(--hr-accent)",
+                backgroundColor: "var(--hr-bg)",
+                color: "var(--hr-text)",
               }}
             >
-              Buat Snapshot Sekarang
+              Buat Titik Pulih
             </button>
           </div>
         </div>
 
         {snapshots.length === 0 ? (
-          <div style={{ color: "var(--hr-text-faint)" }}>
-            Belum ada snapshot lokal. Snapshot harian dibuat otomatis saat
-            aplikasi dijalankan.
+          <div className="text-xs" style={{ color: "var(--hr-text-faint)" }}>
+            Belum ada titik pulih. Salinan harian dibuat otomatis saat aplikasi
+            dibuka.
           </div>
         ) : (
-          <div className="max-h-48 space-y-1.5 overflow-y-auto">
+          <div className="max-h-52 space-y-1.5 overflow-y-auto">
             {snapshots.map((snap) => (
               <div
                 key={snap.file_name}
-                className="flex items-center justify-between rounded border px-3 py-1.5"
-                style={{
-                  backgroundColor: "var(--hr-bg)",
-                  borderColor: "var(--hr-border-subtle)",
-                }}
+                className="hr-card-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
               >
                 <div className="min-w-0">
-                  <div className="font-mono-hr truncate text-[11px]">
+                  <div className="truncate text-xs font-medium">
                     {snap.file_name}
                   </div>
                   <div
-                    className="text-[10px]"
+                    className="mt-0.5 text-[11px] tabular-nums"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
                     {formatBytes(snap.size_bytes)}
@@ -757,26 +684,20 @@ export function SettingsPanel({
                     type="button"
                     disabled={busy}
                     onClick={() => void handleRestoreSnapshot(snap.file_name)}
-                    className="flex items-center gap-1 rounded border px-2 py-0.5 text-[10px]"
-                    style={{
-                      borderColor: "var(--hr-border)",
-                      color: "var(--hr-amber)",
-                    }}
+                    className="hr-btn-ghost"
+                    style={{ color: "var(--hr-amber)" }}
                   >
-                    <RotateCcw className="h-3 w-3" />
+                    <RotateCcw className="h-3.5 w-3.5" />
                     <span>Pulihkan</span>
                   </button>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDeleteSnapshot(snap.file_name)}
-                    className="rounded border p-1"
-                    style={{
-                      borderColor: "var(--hr-border)",
-                      color: "var(--hr-red)",
-                    }}
+                    className="hr-icon-btn"
+                    style={{ width: 28, height: 28, color: "var(--hr-red)" }}
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -785,55 +706,42 @@ export function SettingsPanel({
         )}
       </section>
 
-      {/* 4. Custom Local Fonts Manager */}
-      <section
-        className="space-y-3 rounded-md border p-4"
-        style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
-        }}
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 font-semibold">
+      {/* 4. Font Kustom */}
+      <section className="hr-card space-y-3.5 rounded-2xl p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold">
             <Type className="h-4 w-4" style={{ color: "var(--hr-purple)" }} />
-            <span>Font Lokal Kustom (.ttf, .otf, .woff, .woff2)</span>
+            <span>Font Kustom</span>
           </div>
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleImportFont()}
-            className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px]"
-            style={{
-              backgroundColor: "var(--hr-selected)",
-              borderColor: "var(--hr-accent)",
-              color: "var(--hr-accent)",
-            }}
+            className="hr-btn-primary-sm"
           >
-            <Upload className="h-3 w-3" />
+            <Upload className="h-3.5 w-3.5" />
             <span>Impor Font</span>
           </button>
         </div>
 
         {customFonts.length === 0 ? (
-          <div style={{ color: "var(--hr-text-faint)" }}>
-            Belum ada font lokal kustom. Impor font untuk menggunakannya di
-            seluruh buku (header biner font divalidasi otomatis).
+          <div className="text-xs" style={{ color: "var(--hr-text-faint)" }}>
+            Tambahkan berkas font (.ttf, .otf, .woff, .woff2) untuk digunakan
+            saat membaca buku.
           </div>
         ) : (
           <div className="space-y-1.5">
             {customFonts.map((font) => (
               <div
                 key={font.id}
-                className="flex items-center justify-between rounded border px-3 py-1.5"
-                style={{
-                  backgroundColor: "var(--hr-bg)",
-                  borderColor: "var(--hr-border-subtle)",
-                }}
+                className="hr-card-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
               >
-                <div>
-                  <div className="font-medium">{font.family_name}</div>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold">
+                    {font.family_name}
+                  </div>
                   <div
-                    className="font-mono-hr text-[10px]"
+                    className="mt-0.5 truncate text-[11px] tabular-nums"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
                     {font.file_name} • {font.format.toUpperCase()} •{" "}
@@ -843,11 +751,8 @@ export function SettingsPanel({
                 <button
                   type="button"
                   onClick={() => void handleDeleteFont(font)}
-                  className="rounded border p-1"
-                  style={{
-                    borderColor: "var(--hr-border)",
-                    color: "var(--hr-red)",
-                  }}
+                  className="hr-icon-btn"
+                  style={{ width: 28, height: 28, color: "var(--hr-red)" }}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -857,82 +762,72 @@ export function SettingsPanel({
         )}
       </section>
 
-      {/* 5. Custom Global App CSS & Global Book CSS */}
-      <section
-        className="space-y-3 rounded-md border p-4"
-        style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
-        }}
-      >
-        <div className="flex items-center justify-between">
-          <span className="font-semibold">
-            CSS Kustom Global (Aplikasi & Buku)
+      {/* 5. CSS Kustom Lanjutan (Collapsible) */}
+      <details className="hr-card group rounded-2xl p-5">
+        <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
+          <span className="flex items-center gap-2">
+            <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />
+            <span>CSS Kustom (Lanjutan)</span>
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              onUpdateSettings({
-                custom_app_css: appCssDraft,
-                custom_book_css: bookCssDraft,
-              });
-              onStatus("CSS Kustom Global diterapkan & disimpan.");
-            }}
-            className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium"
-            style={{
-              backgroundColor: "var(--hr-selected)",
-              borderColor: "var(--hr-accent)",
-              color: "var(--hr-accent)",
-            }}
+          <span
+            className="text-xs font-normal"
+            style={{ color: "var(--hr-text-faint)" }}
           >
-            <Save className="h-3 w-3" />
-            <span>Terapkan CSS</span>
-          </button>
-        </div>
+            Opsional
+          </span>
+        </summary>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div>
-            <div
-              className="mb-1 text-[10px] font-semibold uppercase"
-              style={{ color: "var(--hr-text-faint)" }}
-            >
-              CSS Global Buku (.hr-book-scope)
+        <div className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            <div>
+              <div
+                className="mb-1.5 text-xs font-medium"
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                CSS Halaman Buku
+              </div>
+              <textarea
+                rows={5}
+                value={bookCssDraft}
+                onChange={(e) => setBookCssDraft(e.target.value)}
+                placeholder=".hr-book-scope p { hyphens: auto; }"
+                className="hr-input font-mono-hr w-full p-3 text-xs"
+              />
             </div>
-            <textarea
-              rows={5}
-              value={bookCssDraft}
-              onChange={(e) => setBookCssDraft(e.target.value)}
-              placeholder=".hr-book-scope p { hyphens: auto; }"
-              className="font-mono-hr w-full rounded border p-2 text-[11px] outline-none"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-text)",
-              }}
-            />
+            <div>
+              <div
+                className="mb-1.5 text-xs font-medium"
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                CSS Antarmuka Aplikasi
+              </div>
+              <textarea
+                rows={5}
+                value={appCssDraft}
+                onChange={(e) => setAppCssDraft(e.target.value)}
+                placeholder=":root { --hr-accent: #d9b36c; }"
+                className="hr-input font-mono-hr w-full p-3 text-xs"
+              />
+            </div>
           </div>
-          <div>
-            <div
-              className="mb-1 text-[10px] font-semibold uppercase"
-              style={{ color: "var(--hr-text-faint)" }}
-            >
-              CSS Global Antarmuka Aplikasi
-            </div>
-            <textarea
-              rows={5}
-              value={appCssDraft}
-              onChange={(e) => setAppCssDraft(e.target.value)}
-              placeholder=":root { --hr-accent: #d9b36c; }"
-              className="font-mono-hr w-full rounded border p-2 text-[11px] outline-none"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-text)",
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateSettings({
+                  custom_app_css: appCssDraft,
+                  custom_book_css: bookCssDraft,
+                });
+                onStatus("CSS kustom disimpan dan diterapkan.");
               }}
-            />
+              className="hr-btn-primary-sm"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>Terapkan CSS</span>
+            </button>
           </div>
         </div>
-      </section>
+      </details>
     </div>
   );
 }

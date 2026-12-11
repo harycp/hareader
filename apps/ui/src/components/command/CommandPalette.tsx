@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   BookOpen,
-  Package,
   Cloud,
+  Coffee,
   FilePlus2,
   Highlighter,
   Moon,
-  Palette,
+  Package,
   Search,
   Settings,
   Sun,
@@ -47,42 +47,17 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
     const base: CommandItem[] = [
       {
         id: "import-books",
-        label:
-          "Import Buku ke LocalVault (EPUB, PDF, CBZ, TXT, MD, HTML, FB2, HDZ)",
+        label: "Impor buku baru",
         category: "Pustaka",
         shortcut: "Ctrl+O",
-        icon: <FilePlus2 className="h-3.5 w-3.5" />,
+        icon: <FilePlus2 className="h-4 w-4" />,
         run: () => void importViaDialog(),
       },
       {
-        id: "nav-books",
-        label: "Buka Pustaka (All Books)",
-        category: "Navigasi",
-        shortcut: "G B",
-        icon: <BookOpen className="h-3.5 w-3.5" />,
-        run: () => setActiveNav("all"),
-      },
-      {
-        id: "nav-notes",
-        label: "Buka Highlights & Notes",
-        category: "Navigasi",
-        shortcut: "G N",
-        icon: <Highlighter className="h-3.5 w-3.5" />,
-        run: () => setActiveNav("notes"),
-      },
-      {
-        id: "nav-stats",
-        label: "Buka Reading Stats & Heatmap",
-        category: "Navigasi",
-        shortcut: "G S",
-        icon: <BarChart3 className="h-3.5 w-3.5" />,
-        run: () => setActiveNav("stats"),
-      },
-      {
         id: "import-hdz",
-        label: "Impor Paket Portabel .hdz (Buku + Catatan + Gaya)",
+        label: "Impor paket buku .hdz",
         category: "Pustaka",
-        icon: <Package className="h-3.5 w-3.5" />,
+        icon: <Package className="h-4 w-4" />,
         run: () => {
           if (onRequestImportHdz) {
             onRequestImportHdz();
@@ -99,47 +74,68 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
         },
       },
       {
+        id: "nav-books",
+        label: "Buka perpustakaan buku",
+        category: "Navigasi",
+        icon: <BookOpen className="h-4 w-4" />,
+        run: () => setActiveNav("all"),
+      },
+      {
+        id: "nav-notes",
+        label: "Buka catatan & sorotan",
+        category: "Navigasi",
+        icon: <Highlighter className="h-4 w-4" />,
+        run: () => setActiveNav("notes"),
+      },
+      {
+        id: "nav-stats",
+        label: "Buka statistik membaca",
+        category: "Navigasi",
+        icon: <BarChart3 className="h-4 w-4" />,
+        run: () => setActiveNav("stats"),
+      },
+      {
         id: "nav-sync",
-        label: "Cloud Sync & Infrastructure (PostgreSQL / Cloudinary / R2)",
-        category: "Cloud",
-        icon: <Cloud className="h-3.5 w-3.5" />,
+        label: "Buka cloud & sinkronisasi",
+        category: "Navigasi",
+        icon: <Cloud className="h-4 w-4" />,
         run: () => setActiveNav("sync"),
       },
       {
         id: "nav-settings",
-        label: "Buka Pengaturan (Settings)",
-        category: "Sistem",
+        label: "Buka pengaturan",
+        category: "Navigasi",
         shortcut: "Ctrl+,",
-        icon: <Settings className="h-3.5 w-3.5" />,
+        icon: <Settings className="h-4 w-4" />,
         run: () => setActiveNav("settings"),
       },
       {
         id: "theme-dark",
-        label: "Theme: Obsidian Dark",
-        category: "Tema",
-        icon: <Moon className="h-3.5 w-3.5" />,
+        label: "Tema: Obsidian Dark",
+        category: "Tampilan",
+        icon: <Moon className="h-4 w-4" />,
         run: () => setTheme("obsidian_dark"),
       },
       {
         id: "theme-light",
-        label: "Theme: Paper Light",
-        category: "Tema",
-        icon: <Sun className="h-3.5 w-3.5" />,
+        label: "Tema: Paper Light",
+        category: "Tampilan",
+        icon: <Sun className="h-4 w-4" />,
         run: () => setTheme("paper_light"),
       },
       {
         id: "theme-sepia",
-        label: "Theme: Warm Sepia (Reading)",
-        category: "Tema",
-        icon: <Palette className="h-3.5 w-3.5" />,
+        label: "Tema: Warm Sepia",
+        category: "Tampilan",
+        icon: <Coffee className="h-4 w-4" />,
         run: () => setTheme("warm_sepia"),
       },
       {
         id: "toggle-sidebar",
-        label: "Toggle Dock Sidebar",
-        category: "Workspace",
+        label: "Tampilkan / sembunyikan sidebar",
+        category: "Tampilan",
         shortcut: "Ctrl+B",
-        icon: <BookOpen className="h-3.5 w-3.5" />,
+        icon: <BookOpen className="h-4 w-4" />,
         run: () => toggleSidebar(),
       },
     ];
@@ -148,7 +144,7 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
       id: `open-book-${b.id}`,
       label: `Baca: ${b.title}${b.author ? ` — ${b.author}` : ""}`,
       category: b.format.toUpperCase(),
-      icon: <BookOpen className="h-3.5 w-3.5" />,
+      icon: <BookOpen className="h-4 w-4" />,
       run: () => void openBookInTab(b.id),
     }));
 
@@ -236,49 +232,45 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-20"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20"
+      style={{ backgroundColor: "rgba(0, 0, 0, 0.5)" }}
       onClick={() => setCommandPaletteOpen(false)}
     >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-md border"
-        style={{
-          backgroundColor: "var(--hr-elevated)",
-          borderColor: "var(--hr-border)",
-          boxShadow: "var(--hr-shadow)",
-        }}
+        className="hr-popover w-full max-w-lg overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex items-center gap-2 border-b px-3 py-2.5"
-          style={{ borderColor: "var(--hr-border)" }}
+          className="flex items-center gap-3 border-b px-4 py-3.5"
+          style={{ borderColor: "var(--hr-border-subtle)" }}
         >
           <Search
-            className="h-4 w-4"
-            style={{ color: "var(--hr-text-muted)" }}
+            className="h-4 w-4 shrink-0"
+            style={{ color: "var(--hr-text-faint)" }}
           />
           <input
             autoFocus
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Ketik perintah, judul buku, atau tema..."
-            className="w-full bg-transparent text-[13px] outline-none"
+            placeholder="Cari perintah, buku, atau tema…"
+            className="w-full bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
             style={{ color: "var(--hr-text)" }}
           />
           <kbd
-            className="font-mono-hr rounded border px-1.5 py-0.5 text-[10px]"
+            className="rounded-md px-2 py-0.5 text-[11px]"
             style={{
-              borderColor: "var(--hr-border)",
+              backgroundColor: "var(--hr-surface)",
               color: "var(--hr-text-muted)",
             }}
           >
-            ESC
+            Esc
           </kbd>
         </div>
 
-        <div className="max-h-72 overflow-y-auto p-1">
+        <div className="max-h-80 overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <div
-              className="px-3 py-6 text-center text-xs"
+              className="px-3 py-8 text-center text-[13px]"
               style={{ color: "var(--hr-text-muted)" }}
             >
               Tidak ada perintah atau buku yang cocok.
@@ -296,21 +288,17 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
                     setCommandPaletteOpen(false);
                     setFilter("");
                   }}
-                  className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-[13px] transition-colors"
+                  className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] transition-colors"
                   style={{
                     backgroundColor: active
                       ? "var(--hr-selected)"
                       : "transparent",
-                    color: active ? "var(--hr-accent)" : "var(--hr-text)",
+                    color: active ? "var(--hr-text)" : "var(--hr-text-muted)",
+                    fontWeight: active ? 500 : 400,
                   }}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="shrink-0"
-                      style={{ color: "var(--hr-text-muted)" }}
-                    >
-                      {item.icon}
-                    </span>
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <span className="shrink-0 opacity-75">{item.icon}</span>
                     <span className="truncate">{item.label}</span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
@@ -322,9 +310,9 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
                     </span>
                     {item.shortcut && (
                       <kbd
-                        className="font-mono-hr rounded border px-1 py-0.5 text-[10px]"
+                        className="rounded-md px-1.5 py-0.5 text-[10px]"
                         style={{
-                          borderColor: "var(--hr-border)",
+                          backgroundColor: "var(--hr-surface)",
                           color: "var(--hr-text-muted)",
                         }}
                       >

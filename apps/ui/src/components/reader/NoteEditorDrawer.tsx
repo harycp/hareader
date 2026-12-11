@@ -86,7 +86,7 @@ export function NoteEditorDrawer({
     } catch {
       // ignore
     }
-    return 336;
+    return 352;
   });
   const resizingRef = useRef(false);
 
@@ -99,7 +99,6 @@ export function NoteEditorDrawer({
     setPreviewMode(false);
   }, [note]);
 
-  // Drag-resize left edge (persisted to localStorage)
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       if (!resizingRef.current) return;
@@ -123,7 +122,6 @@ export function NoteEditorDrawer({
     };
   }, [widthPx]);
 
-  // Live Rust sanitized Markdown/HTML preview via pulldown-cmark + ammonia
   useEffect(() => {
     if (!previewMode) return;
     let cancelled = false;
@@ -173,7 +171,6 @@ export function NoteEditorDrawer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // IME-safe & repeat-safe Ctrl/Cmd + Enter save shortcut
     if (
       (e.ctrlKey || e.metaKey) &&
       e.key === "Enter" &&
@@ -189,14 +186,13 @@ export function NoteEditorDrawer({
     <aside
       className={
         floating
-          ? "fixed right-6 top-16 bottom-12 z-40 flex flex-col rounded-lg border text-xs shadow-2xl"
-          : "relative flex shrink-0 flex-col border-l text-xs shadow-xl"
+          ? "hr-popover fixed right-6 top-16 bottom-12 z-40 flex flex-col overflow-hidden text-xs"
+          : "relative flex shrink-0 flex-col border-l text-xs"
       }
       style={{
         width: `${widthPx}px`,
         backgroundColor: "var(--hr-surface)",
-        borderColor: "var(--hr-border)",
-        boxShadow: floating ? "var(--hr-shadow)" : undefined,
+        borderColor: floating ? "var(--hr-border)" : "var(--hr-border-subtle)",
       }}
     >
       {/* Left-edge drag resize handle */}
@@ -208,16 +204,16 @@ export function NoteEditorDrawer({
           e.preventDefault();
           resizingRef.current = true;
         }}
-        className="absolute bottom-0 left-0 top-0 z-10 w-1.5 cursor-ew-resize hover:bg-[var(--hr-accent)]/40"
+        className="absolute bottom-0 left-0 top-0 z-10 w-1.5 cursor-ew-resize hover:bg-[var(--hr-hover)]"
       />
 
       {/* Header */}
       <div
-        className="flex h-10 shrink-0 items-center justify-between border-b px-3"
-        style={{ borderColor: "var(--hr-border)" }}
+        className="flex h-12 shrink-0 items-center justify-between border-b px-4"
+        style={{ borderColor: "var(--hr-border-subtle)" }}
       >
-        <span className="font-semibold">Editor Catatan & Sorotan</span>
-        <div className="flex items-center gap-1">
+        <span className="text-[13px] font-semibold">Catatan &amp; Sorotan</span>
+        <div className="flex items-center gap-0.5">
           {onOpenQuoteCard && (
             <button
               type="button"
@@ -230,9 +226,9 @@ export function NoteEditorDrawer({
                   tags,
                 })
               }
-              title="Buat Kartu Kutipan"
-              className="rounded p-1 hover:opacity-80"
-              style={{ color: "var(--hr-text-muted)" }}
+              title="Buat kartu kutipan"
+              className="hr-icon-btn"
+              style={{ width: 30, height: 30 }}
             >
               <ImageIcon className="h-3.5 w-3.5" />
             </button>
@@ -240,9 +236,9 @@ export function NoteEditorDrawer({
           <button
             type="button"
             onClick={() => setFloating((v) => !v)}
-            title={floating ? "Tempelkan ke Sisi Kanan" : "Mode Mengambang"}
-            className="rounded p-1 hover:opacity-80"
-            style={{ color: "var(--hr-text-muted)" }}
+            title={floating ? "Tempelkan ke sisi kanan" : "Mode mengambang"}
+            className="hr-icon-btn"
+            style={{ width: 30, height: 30 }}
           >
             {floating ? (
               <Minimize2 className="h-3.5 w-3.5" />
@@ -253,8 +249,8 @@ export function NoteEditorDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 hover:opacity-80"
-            style={{ color: "var(--hr-text-muted)" }}
+            className="hr-icon-btn"
+            style={{ width: 30, height: 30 }}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -262,10 +258,10 @@ export function NoteEditorDrawer({
       </div>
 
       {/* Body */}
-      <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3">
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
         {/* Quoted Passage Preview */}
         <div
-          className="rounded border-l-3 p-2.5 text-[11px] leading-relaxed"
+          className="rounded-xl border-l-3 p-3 text-xs leading-relaxed"
           style={{
             backgroundColor: "var(--hr-bg)",
             borderLeftColor: colorHex,
@@ -274,19 +270,20 @@ export function NoteEditorDrawer({
         >
           <div className="line-clamp-4 italic">“{note.quote_text}”</div>
           <div
-            className="mt-1.5 flex items-center justify-between text-[10px]"
+            className="mt-2 flex items-center justify-between text-[11px]"
             style={{ color: "var(--hr-text-faint)" }}
           >
             <span className="truncate">
-              {note.chapter_title} • {note.percentage.toFixed(1)}%
+              {note.chapter_title} · {note.percentage.toFixed(1)}%
             </span>
             <button
               type="button"
               onClick={() =>
                 void navigator.clipboard.writeText(note.quote_text)
               }
-              title="Salin Kutipan"
-              className="ml-2 shrink-0 hover:opacity-80"
+              title="Salin kutipan"
+              className="hr-icon-btn ml-2 shrink-0"
+              style={{ width: 24, height: 24 }}
             >
               <Copy className="h-3 w-3" />
             </button>
@@ -296,13 +293,13 @@ export function NoteEditorDrawer({
         {/* Highlight Style & Color Picker */}
         <div>
           <div
-            className="mb-1.5 text-[10px] font-semibold tracking-wider uppercase"
-            style={{ color: "var(--hr-text-faint)" }}
+            className="mb-2 text-[11px] font-medium"
+            style={{ color: "var(--hr-text-muted)" }}
           >
-            Gaya & Warna Sorotan
+            Gaya &amp; warna sorotan
           </div>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex gap-1">
+            <div className="hr-segment">
               {STYLE_BUTTONS.map((btn) => {
                 const active = style === btn.id;
                 return (
@@ -311,46 +308,39 @@ export function NoteEditorDrawer({
                     type="button"
                     title={btn.label}
                     onClick={() => setStyle(btn.id)}
-                    className="flex h-7 w-7 items-center justify-center rounded border"
-                    style={{
-                      backgroundColor: active
-                        ? "var(--hr-selected)"
-                        : "var(--hr-bg)",
-                      borderColor: active
-                        ? "var(--hr-accent)"
-                        : "var(--hr-border)",
-                      color: active
-                        ? "var(--hr-accent)"
-                        : "var(--hr-text-muted)",
-                    }}
+                    className="hr-segment-btn"
+                    data-active={active}
+                    style={{ padding: "0 8px", height: 26 }}
                   >
                     {btn.icon}
                   </button>
                 );
               })}
             </div>
-            <div className="flex items-center gap-1">
-              {HIGHLIGHT_PALETTES[style].map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  onClick={() => setColorHex(hex)}
-                  className="h-4.5 w-4.5 rounded-full border"
-                  style={{
-                    backgroundColor: hex,
-                    borderColor:
-                      colorHex.toLowerCase() === hex.toLowerCase()
-                        ? "var(--hr-accent)"
-                        : "rgba(128,128,128,0.4)",
-                  }}
-                />
-              ))}
+            <div className="flex items-center gap-1.5">
+              {HIGHLIGHT_PALETTES[style].map((hex) => {
+                const active = colorHex.toLowerCase() === hex.toLowerCase();
+                return (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setColorHex(hex)}
+                    className="h-4.5 w-4.5 rounded-full transition-transform hover:scale-110"
+                    style={{
+                      backgroundColor: hex,
+                      boxShadow: active
+                        ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
+                        : "inset 0 0 0 1px rgba(128,128,128,0.35)",
+                    }}
+                  />
+                );
+              })}
               <input
                 type="color"
                 value={colorHex}
                 onChange={(e) => setColorHex(e.target.value)}
-                title="Warna Kustom"
-                className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
+                title="Warna kustom"
+                className="h-5 w-5 cursor-pointer rounded-full border-0 bg-transparent p-0"
               />
             </div>
           </div>
@@ -358,7 +348,7 @@ export function NoteEditorDrawer({
 
         {/* Format Mode + Preview Switch */}
         <div className="flex items-center justify-between">
-          <div className="flex gap-1">
+          <div className="hr-segment">
             {(
               [
                 { id: "text", label: "Teks" },
@@ -370,17 +360,9 @@ export function NoteEditorDrawer({
                 key={opt.id}
                 type="button"
                 onClick={() => setFormat(opt.id)}
-                className="rounded border px-2 py-0.5 text-[10px] font-medium"
-                style={{
-                  backgroundColor:
-                    format === opt.id ? "var(--hr-selected)" : "var(--hr-bg)",
-                  borderColor:
-                    format === opt.id ? "var(--hr-accent)" : "var(--hr-border)",
-                  color:
-                    format === opt.id
-                      ? "var(--hr-accent)"
-                      : "var(--hr-text-muted)",
-                }}
+                className="hr-segment-btn"
+                data-active={format === opt.id}
+                style={{ height: 26, fontSize: 11.5 }}
               >
                 {opt.label}
               </button>
@@ -391,20 +373,10 @@ export function NoteEditorDrawer({
             <button
               type="button"
               onClick={() => setPreviewMode((v) => !v)}
-              className="flex items-center gap-1 rounded border px-2 py-0.5 text-[10px]"
-              style={{
-                backgroundColor: previewMode
-                  ? "var(--hr-selected)"
-                  : "var(--hr-bg)",
-                borderColor: previewMode
-                  ? "var(--hr-accent)"
-                  : "var(--hr-border)",
-                color: previewMode
-                  ? "var(--hr-accent)"
-                  : "var(--hr-text-muted)",
-              }}
+              className="hr-btn-ghost"
+              data-active={previewMode}
             >
-              <Eye className="h-3 w-3" />
+              <Eye className="h-3.5 w-3.5" />
               <span>{previewMode ? "Edit" : "Pratinjau"}</span>
             </button>
           )}
@@ -413,11 +385,7 @@ export function NoteEditorDrawer({
         {/* Note Editor or Sanitized Preview */}
         {previewMode && format !== "text" ? (
           <div
-            className="hr-reader-prose min-h-36 rounded border p-2.5 text-xs leading-relaxed"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border)",
-            }}
+            className="hr-reader-prose hr-card-inset min-h-36 p-3 text-[13px] leading-relaxed"
             dangerouslySetInnerHTML={{
               __html:
                 previewHtml ||
@@ -432,55 +400,50 @@ export function NoteEditorDrawer({
             rows={7}
             placeholder={
               format === "markdown"
-                ? "Tulis catatan dalam Markdown (**tebal**, *miring*, - daftar)..."
+                ? "Tulis catatan dalam Markdown…"
                 : format === "html"
-                  ? "Tulis catatan HTML aman (disanitasi di Rust)..."
-                  : "Tulis pemikiran, ringkasan, atau refleksi Anda... (Ctrl+Enter simpan)"
+                  ? "Tulis catatan HTML…"
+                  : "Tulis catatan Anda… (Ctrl+Enter simpan)"
             }
-            className="w-full resize-y rounded border p-2.5 text-xs leading-relaxed outline-none"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border)",
-              color: "var(--hr-text)",
-            }}
+            className="hr-input w-full resize-y p-3 text-[13px] leading-relaxed"
           />
         )}
 
         {/* Tags */}
         <div>
           <div
-            className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold tracking-wider uppercase"
-            style={{ color: "var(--hr-text-faint)" }}
+            className="mb-2 flex items-center gap-1.5 text-[11px] font-medium"
+            style={{ color: "var(--hr-text-muted)" }}
           >
-            <Tag className="h-3 w-3" />
-            <span>Tag Catatan</span>
+            <Tag className="h-3.5 w-3.5" />
+            <span>Tag</span>
           </div>
-          <div className="flex flex-wrap gap-1">
-            {allTagOptions.map((tag) => {
-              const active = tags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleTag(tag)}
-                  className="rounded-full border px-2 py-0.5 text-[10px] transition-colors"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--hr-selected)"
-                      : "var(--hr-bg)",
-                    borderColor: active
-                      ? "var(--hr-accent)"
-                      : "var(--hr-border)",
-                    color: active ? "var(--hr-accent)" : "var(--hr-text-muted)",
-                  }}
-                >
-                  #{tag}
-                </button>
-              );
-            })}
-          </div>
+          {allTagOptions.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {allTagOptions.map((tag) => {
+                const active = tags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleTag(tag)}
+                    className="rounded-full px-2.5 py-1 text-[11px] transition-colors"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--hr-selected)"
+                        : "var(--hr-bg)",
+                      color: active ? "var(--hr-text)" : "var(--hr-text-muted)",
+                      fontWeight: active ? 600 : 400,
+                    }}
+                  >
+                    #{tag}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          <div className="mt-2 flex gap-1">
+          <div className="flex gap-1.5">
             <input
               value={newTag}
               onChange={(e) => setNewTag(e.target.value)}
@@ -490,25 +453,20 @@ export function NoteEditorDrawer({
                   handleAddNewTag();
                 }
               }}
-              placeholder="Tambah tag baru..."
-              className="flex-1 rounded border px-2 py-1 text-[11px] outline-none"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-text)",
-              }}
+              placeholder="Tambah tag baru…"
+              className="hr-input h-8 flex-1 px-3 text-xs"
             />
             <button
               type="button"
               onClick={handleAddNewTag}
-              className="flex items-center gap-0.5 rounded border px-2 py-1 text-[11px]"
+              className="hr-icon-btn"
               style={{
+                width: 32,
+                height: 32,
                 backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-text)",
               }}
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -516,8 +474,8 @@ export function NoteEditorDrawer({
 
       {/* Footer Actions */}
       <div
-        className="flex items-center justify-between border-t p-3"
-        style={{ borderColor: "var(--hr-border)" }}
+        className="flex items-center justify-between border-t px-4 py-3"
+        style={{ borderColor: "var(--hr-border-subtle)" }}
       >
         {onDelete && note.id ? (
           <button
@@ -526,11 +484,8 @@ export function NoteEditorDrawer({
               void onDelete(note.id);
               onClose();
             }}
-            className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px]"
-            style={{
-              borderColor: "var(--hr-border)",
-              color: "var(--hr-red)",
-            }}
+            className="hr-btn-ghost"
+            data-danger="true"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Hapus</span>
@@ -543,15 +498,10 @@ export function NoteEditorDrawer({
           type="button"
           disabled={saving}
           onClick={() => void handleSave()}
-          className="flex items-center gap-1.5 rounded border px-3 py-1 text-[11px] font-medium disabled:opacity-50"
-          style={{
-            backgroundColor: "var(--hr-selected)",
-            borderColor: "var(--hr-accent)",
-            color: "var(--hr-accent)",
-          }}
+          className="hr-btn-primary-sm disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" />
-          <span>{saving ? "Menyimpan..." : "Simpan"}</span>
+          <span>{saving ? "Menyimpan…" : "Simpan"}</span>
         </button>
       </div>
     </aside>

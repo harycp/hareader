@@ -75,14 +75,14 @@ const TEMPLATES: CardTemplate[] = [
   },
   {
     id: "midnight_gradient",
-    name: "Aurora",
-    bg: "#0f172a",
-    bgEnd: "#1e1b4b",
-    cardBg: "rgba(30, 41, 59, 0.84)",
-    text: "#f8fafc",
-    muted: "#94a3b8",
-    accent: "#38bdf8",
-    border: "rgba(148, 163, 184, 0.28)",
+    name: "Graphite",
+    bg: "#1c1f24",
+    bgEnd: "#282c34",
+    cardBg: "rgba(33, 37, 43, 0.9)",
+    text: "#e5e9f0",
+    muted: "#9aa3b2",
+    accent: "#c8cbd2",
+    border: "rgba(255, 255, 255, 0.14)",
   },
   {
     id: "sage_minimal",
@@ -323,7 +323,7 @@ export function QuoteCardModal({
 
     // Brand signature
     ctx.fillStyle = tpl.accent;
-    ctx.font = "600 16px 'JetBrains Mono', monospace";
+    ctx.font = "italic 600 18px Georgia, serif";
     const sig = "haread";
     const sigW = ctx.measureText(sig).width;
     ctx.fillText(sig, pad + cw - 48 - sigW, footY + 40);
@@ -358,7 +358,6 @@ export function QuoteCardModal({
       )
       .join("\n  ");
 
-    // Personal note SVG block (1:1 parity with PNG export!)
     let noteSvg = "";
     if (showNote && data.noteContent?.trim()) {
       ctx.font = "italic 22px Inter, 'Segoe UI', sans-serif";
@@ -411,7 +410,7 @@ export function QuoteCardModal({
   ${coverSvg}
   <text x="${textStartX}" y="${footY + 12}" fill="${tpl.text}" font-family="Inter, sans-serif" font-weight="600" font-size="22">${escapeXml(data.bookTitle.slice(0, 48))}</text>
   <text x="${textStartX}" y="${footY + 40}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-size="18">${escapeXml(metaParts.join(" · "))}</text>
-  <text x="${pad + cw - 48}" y="${footY + 40}" text-anchor="end" fill="${tpl.accent}" font-family="monospace" font-weight="600" font-size="16">haread</text>
+  <text x="${pad + cw - 48}" y="${footY + 40}" text-anchor="end" fill="${tpl.accent}" font-family="Georgia, serif" font-style="italic" font-weight="600" font-size="18">haread</text>
 </svg>`;
   };
 
@@ -484,28 +483,23 @@ export function QuoteCardModal({
     <div
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center p-6 backdrop-blur-xs"
-      style={{ backgroundColor: "rgba(12, 14, 18, 0.72)" }}
+      style={{ backgroundColor: "rgba(0, 0, 0, 0.56)" }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border shadow-2xl"
-        style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
-        }}
+        className="hr-popover flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden"
+        style={{ backgroundColor: "var(--hr-elevated)" }}
       >
         <div
-          className="flex h-11 shrink-0 items-center justify-between border-b px-4 text-xs"
-          style={{ borderColor: "var(--hr-border)" }}
+          className="flex h-12 shrink-0 items-center justify-between border-b px-5"
+          style={{ borderColor: "var(--hr-border-subtle)" }}
         >
-          <span className="font-semibold">
-            Studio Kartu Kutipan (Quote Card)
-          </span>
+          <span className="text-sm font-semibold">Kartu Kutipan</span>
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 hover:opacity-80"
-            style={{ color: "var(--hr-text-muted)" }}
+            className="hr-icon-btn"
+            style={{ width: 30, height: 30 }}
           >
             <X className="h-4 w-4" />
           </button>
@@ -518,7 +512,7 @@ export function QuoteCardModal({
             style={{ backgroundColor: "var(--hr-bg)" }}
           >
             <div
-              className="flex flex-col justify-between rounded-xl border p-7 shadow-xl transition-all"
+              className="flex flex-col justify-between rounded-2xl border p-7 shadow-xl transition-all"
               style={{
                 width: aspect === "16:9" ? "440px" : "340px",
                 minHeight:
@@ -534,7 +528,7 @@ export function QuoteCardModal({
               }}
             >
               <div
-                className="flex flex-1 flex-col justify-between rounded-lg border p-5"
+                className="flex flex-1 flex-col justify-between rounded-xl border p-5"
                 style={{
                   backgroundColor: tpl.cardBg,
                   borderColor: tpl.border,
@@ -542,7 +536,7 @@ export function QuoteCardModal({
               >
                 <div>
                   <div
-                    className="mb-2 h-1 w-8 rounded"
+                    className="mb-2 h-1 w-8 rounded-full"
                     style={{ backgroundColor: tpl.accent }}
                   />
                   <div
@@ -576,7 +570,7 @@ export function QuoteCardModal({
                       <img
                         src={coverAsset.dataUrl}
                         alt={data.bookTitle}
-                        className="h-11 w-8 shrink-0 rounded object-cover border"
+                        className="h-11 w-8 shrink-0 rounded-md border object-cover"
                         style={{ borderColor: tpl.border }}
                       />
                     )}
@@ -588,7 +582,7 @@ export function QuoteCardModal({
                         {data.bookTitle}
                       </div>
                       <div
-                        className="truncate text-[10px]"
+                        className="truncate text-[10px] tabular-nums"
                         style={{ color: tpl.muted }}
                       >
                         {data.bookAuthor || "Unknown Author"}
@@ -599,8 +593,12 @@ export function QuoteCardModal({
                     </div>
                   </div>
                   <span
-                    className="font-mono-hr ml-2 shrink-0 text-[10px] font-semibold"
-                    style={{ color: tpl.accent }}
+                    className="ml-2 shrink-0 text-xs font-semibold italic"
+                    style={{
+                      fontFamily:
+                        '"Iowan Old Style", "Palatino Linotype", Georgia, serif',
+                      color: tpl.accent,
+                    }}
                   >
                     haread
                   </span>
@@ -611,70 +609,60 @@ export function QuoteCardModal({
 
           {/* Right Controls */}
           <div
-            className="flex w-full shrink-0 flex-col justify-between gap-4 border-t p-4 text-xs md:w-64 md:border-t-0 md:border-l"
-            style={{ borderColor: "var(--hr-border)" }}
+            className="flex w-full shrink-0 flex-col justify-between gap-5 border-t p-5 text-xs md:w-72 md:border-t-0 md:border-l"
+            style={{
+              backgroundColor: "var(--hr-surface)",
+              borderColor: "var(--hr-border-subtle)",
+            }}
           >
-            <div className="space-y-4">
+            <div className="space-y-5">
               <div>
                 <div
-                  className="mb-1.5 text-[10px] font-semibold uppercase"
-                  style={{ color: "var(--hr-text-faint)" }}
+                  className="mb-2 text-xs font-medium"
+                  style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Template Desain
+                  Tema kartu
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {TEMPLATES.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setTemplateId(t.id)}
-                      className="rounded border px-2 py-1.5 text-left text-[11px] font-medium"
-                      style={{
-                        backgroundColor: t.bg,
-                        color: t.text,
-                        borderColor:
-                          templateId === t.id ? "var(--hr-accent)" : t.border,
-                        boxShadow:
-                          templateId === t.id
-                            ? "0 0 0 1px var(--hr-accent)"
-                            : "none",
-                      }}
-                    >
-                      {t.name}
-                    </button>
-                  ))}
+                <div className="grid grid-cols-2 gap-2">
+                  {TEMPLATES.map((t) => {
+                    const active = templateId === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setTemplateId(t.id)}
+                        className="rounded-xl px-3 py-2 text-left text-xs font-medium transition-all"
+                        style={{
+                          backgroundColor: t.bg,
+                          color: t.text,
+                          boxShadow: active
+                            ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
+                            : `inset 0 0 0 1px ${t.border}`,
+                        }}
+                      >
+                        {t.name}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               <div>
                 <div
-                  className="mb-1.5 text-[10px] font-semibold uppercase"
-                  style={{ color: "var(--hr-text-faint)" }}
+                  className="mb-2 text-xs font-medium"
+                  style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Rasio Aspek
+                  Rasio aspek
                 </div>
-                <div className="grid grid-cols-4 gap-1">
+                <div className="hr-segment grid w-full grid-cols-4">
                   {(["1:1", "4:5", "16:9", "auto"] as AspectRatioId[]).map(
                     (r) => (
                       <button
                         key={r}
                         type="button"
                         onClick={() => setAspect(r)}
-                        className="rounded border py-1 text-[10px]"
-                        style={{
-                          backgroundColor:
-                            aspect === r
-                              ? "var(--hr-selected)"
-                              : "var(--hr-bg)",
-                          borderColor:
-                            aspect === r
-                              ? "var(--hr-accent)"
-                              : "var(--hr-border)",
-                          color:
-                            aspect === r
-                              ? "var(--hr-accent)"
-                              : "var(--hr-text-muted)",
-                        }}
+                        className="hr-segment-btn px-1 text-[11px]"
+                        data-active={aspect === r}
                       >
                         {r}
                       </button>
@@ -683,61 +671,47 @@ export function QuoteCardModal({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2.5">
                 {data.noteContent?.trim() && (
-                  <label className="flex cursor-pointer items-center justify-between">
-                    <span>Sertakan Catatan Pribadi</span>
+                  <label className="flex cursor-pointer items-center justify-between text-xs">
+                    <span>Sertakan catatan pribadi</span>
                     <input
                       type="checkbox"
                       checked={showNote}
                       onChange={(e) => setShowNote(e.target.checked)}
-                      className="accent-[var(--hr-accent)]"
                     />
                   </label>
                 )}
                 {coverAsset && (
-                  <label className="flex cursor-pointer items-center justify-between">
-                    <span>Tampilkan Sampul Buku</span>
+                  <label className="flex cursor-pointer items-center justify-between text-xs">
+                    <span>Tampilkan sampul buku</span>
                     <input
                       type="checkbox"
                       checked={showCover}
                       onChange={(e) => setShowCover(e.target.checked)}
-                      className="accent-[var(--hr-accent)]"
                     />
                   </label>
                 )}
-                <label className="flex cursor-pointer items-center justify-between">
-                  <span>Tampilkan Progres (%)</span>
+                <label className="flex cursor-pointer items-center justify-between text-xs">
+                  <span>Tampilkan progres (%)</span>
                   <input
                     type="checkbox"
                     checked={showProgress}
                     onChange={(e) => setShowProgress(e.target.checked)}
-                    className="accent-[var(--hr-accent)]"
                   />
                 </label>
                 <div className="flex items-center justify-between pt-1">
-                  <span>Resolusi PNG</span>
-                  <div className="flex gap-1">
+                  <span style={{ color: "var(--hr-text-muted)" }}>
+                    Resolusi PNG
+                  </span>
+                  <div className="hr-segment">
                     {([2, 3] as const).map((s) => (
                       <button
                         key={s}
                         type="button"
                         onClick={() => setScaleExport(s)}
-                        className="rounded border px-2 py-0.5 text-[10px]"
-                        style={{
-                          backgroundColor:
-                            scaleExport === s
-                              ? "var(--hr-selected)"
-                              : "var(--hr-bg)",
-                          borderColor:
-                            scaleExport === s
-                              ? "var(--hr-accent)"
-                              : "var(--hr-border)",
-                          color:
-                            scaleExport === s
-                              ? "var(--hr-accent)"
-                              : "var(--hr-text-muted)",
-                        }}
+                        className="hr-segment-btn h-6 px-2.5 text-[11px]"
+                        data-active={scaleExport === s}
                       >
                         {s}x
                       </button>
@@ -747,17 +721,12 @@ export function QuoteCardModal({
               </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <button
                 type="button"
                 disabled={exporting}
                 onClick={() => void handleExportPng()}
-                className="flex w-full items-center justify-center gap-1.5 rounded border py-2 text-xs font-medium disabled:opacity-50"
-                style={{
-                  backgroundColor: "var(--hr-selected)",
-                  borderColor: "var(--hr-accent)",
-                  color: "var(--hr-accent)",
-                }}
+                className="hr-btn-primary-sm w-full disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Simpan PNG ({scaleExport}x)</span>
@@ -766,25 +735,19 @@ export function QuoteCardModal({
                 type="button"
                 disabled={exporting}
                 onClick={() => void handleExportSvg()}
-                className="flex w-full items-center justify-center gap-1.5 rounded border py-1.5 text-xs disabled:opacity-50"
+                className="hr-pill-btn w-full disabled:opacity-50"
                 style={{
                   backgroundColor: "var(--hr-bg)",
-                  borderColor: "var(--hr-border)",
                   color: "var(--hr-text)",
                 }}
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Simpan SVG Vektor</span>
+                <span>Simpan SVG</span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleCopyPng()}
-                className="flex w-full items-center justify-center gap-1.5 rounded border py-1.5 text-xs"
-                style={{
-                  backgroundColor: "var(--hr-bg)",
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-text-muted)",
-                }}
+                className="hr-btn-ghost w-full"
               >
                 <Copy className="h-3.5 w-3.5" />
                 <span>Salin ke Clipboard</span>

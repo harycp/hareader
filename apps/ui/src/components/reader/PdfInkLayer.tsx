@@ -428,14 +428,15 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
             }}
             placeholder="Ketik teks..."
             rows={2}
-            className="absolute z-20 min-w-36 rounded border px-1.5 py-1 shadow-md outline-none"
+            className="absolute z-20 min-w-36 rounded-xl px-2.5 py-1.5 outline-none"
             style={{
               left: `${Math.min(Math.max(4, pendingText.x), Math.max(4, widthPx - 160))}px`,
               top: `${Math.min(Math.max(4, pendingText.y), Math.max(4, heightPx - 54))}px`,
               fontSize: `${toolState.fontSizePx}px`,
               color: toolState.color,
-              backgroundColor: "rgba(255, 255, 255, 0.92)",
-              borderColor: "var(--hr-accent)",
+              backgroundColor: "rgba(255, 255, 255, 0.94)",
+              border: "1.5px solid rgba(28, 28, 30, 0.45)",
+              boxShadow: "0 4px 14px rgba(0, 0, 0, 0.14)",
             }}
           />
         )}

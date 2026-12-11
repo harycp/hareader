@@ -2114,41 +2114,34 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Slim Reader Action Bar */}
+      {/* Reader Action Bar */}
       <div
-        className="flex h-10 shrink-0 items-center justify-between border-b px-3"
+        className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4"
         style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
+          backgroundColor: "var(--hr-bg)",
+          borderColor: "var(--hr-border-subtle)",
         }}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setActiveTab("library")}
-            className="flex items-center gap-1 rounded border px-2 py-1 text-xs transition-colors hover:opacity-80"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border)",
-              color: "var(--hr-text)",
-            }}
+            className="hr-btn-ghost"
+            style={{ color: "var(--hr-text)" }}
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-4 w-4" />
             <span>Pustaka</span>
           </button>
 
           <button
             type="button"
             onClick={() => setTocOpen((v) => !v)}
-            title="Toggle Panel Kiri (Daftar Isi / Cari / Bookmark / Catatan)"
-            className="flex h-7 w-7 items-center justify-center rounded border"
-            style={{
-              backgroundColor: tocOpen ? "var(--hr-selected)" : "transparent",
-              borderColor: tocOpen ? "var(--hr-accent)" : "var(--hr-border)",
-              color: tocOpen ? "var(--hr-accent)" : "var(--hr-text-muted)",
-            }}
+            title="Panel isi buku, pencarian, bookmark & catatan"
+            className="hr-icon-btn"
+            data-active={tocOpen}
+            style={{ width: 32, height: 32 }}
           >
-            <ListTree className="h-3.5 w-3.5" />
+            <ListTree className="h-4 w-4" />
           </button>
 
           {isReflowable && (
@@ -2159,53 +2152,36 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 setLeftTab("search");
                 requestAnimationFrame(() => searchInputRef.current?.focus());
               }}
-              title="Cari Teks Dalam Buku (Ctrl+F)"
-              className="flex h-7 w-7 items-center justify-center rounded border"
-              style={{
-                backgroundColor:
-                  tocOpen && leftTab === "search"
-                    ? "var(--hr-selected)"
-                    : "transparent",
-                borderColor:
-                  tocOpen && leftTab === "search"
-                    ? "var(--hr-accent)"
-                    : "var(--hr-border)",
-                color:
-                  tocOpen && leftTab === "search"
-                    ? "var(--hr-accent)"
-                    : "var(--hr-text-muted)",
-              }}
+              title="Cari teks dalam buku (Ctrl+F)"
+              className="hr-icon-btn"
+              data-active={tocOpen && leftTab === "search"}
+              style={{ width: 32, height: 32 }}
             >
-              <Search className="h-3.5 w-3.5" />
+              <Search className="h-4 w-4" />
             </button>
           )}
 
           <button
             type="button"
             onClick={() => void handleToggleBookmark()}
-            title="Tandai Bookmark Halaman Ini (Ctrl+D)"
-            className="flex h-7 w-7 items-center justify-center rounded border"
+            title="Tandai bookmark halaman ini (Ctrl+D)"
+            className="hr-icon-btn"
+            data-active={Boolean(currentLocationBookmark)}
             style={{
-              backgroundColor: currentLocationBookmark
-                ? "var(--hr-selected)"
-                : "transparent",
-              borderColor: currentLocationBookmark
-                ? "var(--hr-amber)"
-                : "var(--hr-border)",
-              color: currentLocationBookmark
-                ? "var(--hr-amber)"
-                : "var(--hr-text-muted)",
+              width: 32,
+              height: 32,
+              color: currentLocationBookmark ? "var(--hr-amber)" : undefined,
             }}
           >
-            <BookmarkIcon className="h-3.5 w-3.5" />
+            <BookmarkIcon className="h-4 w-4" />
           </button>
 
-          <div className="min-w-0">
-            <div className="truncate text-xs font-semibold">
+          <div className="ml-2 min-w-0">
+            <div className="truncate text-[13px] font-semibold">
               {session.metadata.title}
             </div>
             <div
-              className="truncate text-[10px]"
+              className="truncate text-[11px]"
               style={{ color: "var(--hr-text-muted)" }}
             >
               {session.metadata.author || session.book.format.toUpperCase()} •{" "}
@@ -2215,23 +2191,20 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
               disabled={!canGoPrev}
               onClick={prevStep}
-              className="flex h-7 w-7 items-center justify-center rounded border disabled:opacity-40"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-              }}
-              title="Halaman/Bab Sebelumnya (←)"
+              className="hr-icon-btn disabled:opacity-35"
+              style={{ width: 32, height: 32 }}
+              title="Halaman / bab sebelumnya (←)"
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <ChevronLeft className="h-4 w-4" />
             </button>
             <span
-              className="font-mono-hr px-1.5 text-[11px]"
+              className="px-2 text-[12px] tabular-nums"
               style={{ color: "var(--hr-text-muted)" }}
             >
               {isPaginated
@@ -2242,14 +2215,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               type="button"
               disabled={!canGoNext}
               onClick={nextStep}
-              className="flex h-7 w-7 items-center justify-center rounded border disabled:opacity-40"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-              }}
-              title="Halaman/Bab Berikutnya (→)"
+              className="hr-icon-btn disabled:opacity-35"
+              style={{ width: 32, height: 32 }}
+              title="Halaman / bab berikutnya (→)"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
@@ -2260,19 +2230,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 setInspectorOpen((v) => !v);
                 setEditingNote(null);
               }}
-              title="Tipografi, Tema, Bantu Baca & Aturan Teks"
-              className="flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs"
-              style={{
-                backgroundColor: inspectorOpen
-                  ? "var(--hr-selected)"
-                  : "var(--hr-bg)",
-                borderColor: inspectorOpen
-                  ? "var(--hr-accent)"
-                  : "var(--hr-border)",
-                color: inspectorOpen
-                  ? "var(--hr-accent)"
-                  : "var(--hr-text-muted)",
-              }}
+              title="Tipografi, tema, bantu baca & aturan teks"
+              className="hr-pill-btn"
+              data-active={inspectorOpen}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>Aa</span>
@@ -2285,100 +2245,86 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {tocOpen && (
           <aside
-            className="flex w-64 shrink-0 flex-col border-r"
+            className="flex w-68 shrink-0 flex-col border-r"
             style={{
               backgroundColor: "var(--hr-surface)",
-              borderColor: "var(--hr-border)",
+              borderColor: "var(--hr-border-subtle)",
             }}
           >
-            {/* 4-Tab Left Sidebar: Daftar Isi | Cari | Bookmark | Catatan */}
-            <div
-              className="grid grid-cols-4 border-b p-1 text-[10px]"
-              style={{ borderColor: "var(--hr-border-subtle)" }}
-            >
-              {(
-                [
-                  {
-                    id: "toc",
-                    label: "Isi",
-                    icon: <ListTree className="h-3 w-3" />,
-                  },
-                  ...(isReflowable
-                    ? [
-                        {
-                          id: "search" as LeftPanelTab,
-                          label: "Cari",
-                          icon: <Search className="h-3 w-3" />,
-                        },
-                      ]
-                    : []),
-                  {
-                    id: "bookmarks",
-                    label: `${bookBookmarks.length}`,
-                    icon: <BookmarkIcon className="h-3 w-3" />,
-                  },
-                  {
-                    id: "notes",
-                    label: `${visibleBookNotes.length}`,
-                    icon: <Highlighter className="h-3 w-3" />,
-                  },
-                ] as {
-                  id: LeftPanelTab;
-                  label: string;
-                  icon: React.ReactNode;
-                }[]
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setLeftTab(item.id);
-                    if (item.id === "search") {
-                      requestAnimationFrame(() =>
-                        searchInputRef.current?.focus(),
-                      );
-                    }
-                  }}
-                  className="flex items-center justify-center gap-1 rounded py-1 font-medium transition-colors"
-                  style={{
-                    backgroundColor:
-                      leftTab === item.id
-                        ? "var(--hr-selected)"
-                        : "transparent",
-                    color:
-                      leftTab === item.id
-                        ? "var(--hr-accent)"
-                        : "var(--hr-text-muted)",
-                  }}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
+            {/* 4-Tab Left Sidebar: Isi | Cari | Bookmark | Catatan */}
+            <div className="px-3 pt-3 pb-2">
+              <div className="hr-segment grid w-full grid-cols-4">
+                {(
+                  [
+                    {
+                      id: "toc",
+                      label: "Isi",
+                      icon: <ListTree className="h-3 w-3" />,
+                    },
+                    ...(isReflowable
+                      ? [
+                          {
+                            id: "search" as LeftPanelTab,
+                            label: "Cari",
+                            icon: <Search className="h-3 w-3" />,
+                          },
+                        ]
+                      : []),
+                    {
+                      id: "bookmarks",
+                      label: `${bookBookmarks.length}`,
+                      icon: <BookmarkIcon className="h-3 w-3" />,
+                    },
+                    {
+                      id: "notes",
+                      label: `${visibleBookNotes.length}`,
+                      icon: <Highlighter className="h-3 w-3" />,
+                    },
+                  ] as {
+                    id: LeftPanelTab;
+                    label: string;
+                    icon: React.ReactNode;
+                  }[]
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setLeftTab(item.id);
+                      if (item.id === "search") {
+                        requestAnimationFrame(() =>
+                          searchInputRef.current?.focus(),
+                        );
+                      }
+                    }}
+                    className="hr-segment-btn px-1 text-[11px]"
+                    data-active={leftTab === item.id}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             {leftTab === "toc" ? (
               <>
-                <div
-                  className="border-b p-2"
-                  style={{ borderColor: "var(--hr-border-subtle)" }}
-                >
+                <div className="px-3 pb-2">
                   <input
                     value={tocFilter}
                     onChange={(e) => setTocFilter(e.target.value)}
-                    placeholder="Filter daftar isi..."
-                    className="w-full rounded border px-2 py-1 text-xs outline-none"
+                    placeholder="Filter daftar isi…"
+                    className="h-8 w-full rounded-full px-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
                     style={{
                       backgroundColor: "var(--hr-bg)",
-                      borderColor: "var(--hr-border)",
                       color: "var(--hr-text)",
                     }}
                   />
                 </div>
-                <div className="flex-1 overflow-y-auto p-1.5">
+                <div className="flex-1 overflow-y-auto px-2 pb-3">
                   {filteredToc.length === 0 ? (
                     <div
-                      className="px-2 py-4 text-center text-[11px]"
+                      className="px-2 py-6 text-center text-xs"
                       style={{ color: "var(--hr-text-faint)" }}
                     >
                       Tidak ada bab yang cocok.
@@ -2394,20 +2340,16 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               </>
             ) : leftTab === "search" && isReflowable ? (
               <>
-                <div
-                  className="border-b p-2"
-                  style={{ borderColor: "var(--hr-border-subtle)" }}
-                >
+                <div className="px-3 pb-2">
                   <div className="relative flex items-center">
                     <input
                       ref={searchInputRef}
                       value={searchInput}
                       onChange={(e) => setSearchInput(e.target.value)}
-                      placeholder="Cari frasa di seluruh buku..."
-                      className="w-full rounded border py-1 pr-7 pl-2 text-xs outline-none"
+                      placeholder="Cari frasa di seluruh buku…"
+                      className="h-8 w-full rounded-full pr-7 pl-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
                       style={{
                         backgroundColor: "var(--hr-bg)",
-                        borderColor: "var(--hr-border)",
                         color: "var(--hr-text)",
                       }}
                     />
@@ -2420,7 +2362,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                           setActiveSearchQuery("");
                           clearAntiDriftSearchHighlight();
                         }}
-                        className="absolute right-1.5 rounded p-0.5 hover:opacity-80"
+                        className="absolute right-2 rounded-full p-0.5 transition-colors hover:bg-[var(--hr-hover)]"
                         style={{ color: "var(--hr-text-muted)" }}
                         title="Bersihkan Pencarian"
                       >
@@ -2429,50 +2371,49 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     )}
                   </div>
                   <div
-                    className="mt-1 flex items-center justify-between text-[10px]"
+                    className="mt-1.5 flex items-center justify-between px-1 text-[10px]"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
                     <span>
                       {searching
-                        ? "Mencari di Rust..."
+                        ? "Mencari…"
                         : searchInput.trim().length < 2
                           ? "Ketik min. 2 karakter"
                           : `${searchResults.length} hasil ditemukan`}
                     </span>
-                    <span className="font-mono-hr">Ctrl+F</span>
+                    <span className="tabular-nums">Ctrl+F</span>
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto p-1.5">
+                <div className="flex-1 overflow-y-auto px-2.5 pb-3">
                   {searchResults.length === 0 &&
                   !searching &&
                   searchInput.trim().length >= 2 ? (
                     <div
-                      className="px-2 py-4 text-center text-[11px]"
+                      className="px-2 py-8 text-center text-xs"
                       style={{ color: "var(--hr-text-faint)" }}
                     >
                       Tidak ditemukan kecocokan.
                     </div>
                   ) : (
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col gap-1.5">
                       {searchResults.map((match, idx) => (
                         <button
                           key={`${match.section_index}-${match.occurrence_in_section}-${idx}`}
                           type="button"
                           onClick={() => handleSelectSearchMatch(match)}
-                          className="rounded border p-2 text-left transition-colors hover:opacity-90"
+                          className="rounded-xl p-2.5 text-left transition-colors hover:bg-[var(--hr-hover)]"
                           style={{
                             backgroundColor: "var(--hr-bg)",
-                            borderColor: "var(--hr-border-subtle)",
                           }}
                         >
                           <div
-                            className="truncate text-[10px] font-semibold"
-                            style={{ color: "var(--hr-accent)" }}
+                            className="truncate text-[11px] font-medium"
+                            style={{ color: "var(--hr-text)" }}
                           >
                             {match.section_title}
                           </div>
                           <div
-                            className="mt-0.5 line-clamp-3 text-[11px] leading-snug"
+                            className="mt-1 line-clamp-3 text-[11px] leading-snug"
                             style={{ color: "var(--hr-text-muted)" }}
                           >
                             {match.snippet}
@@ -2485,18 +2426,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               </>
             ) : leftTab === "bookmarks" ? (
               <>
-                <div
-                  className="space-y-1.5 border-b p-2"
-                  style={{ borderColor: "var(--hr-border-subtle)" }}
-                >
+                <div className="space-y-1.5 px-3 pb-2">
                   <input
                     value={bookmarkFilter}
                     onChange={(e) => setBookmarkFilter(e.target.value)}
-                    placeholder="Filter bookmark..."
-                    className="w-full rounded border px-2 py-1 text-xs outline-none"
+                    placeholder="Filter bookmark…"
+                    className="h-8 w-full rounded-full px-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
                     style={{
                       backgroundColor: "var(--hr-bg)",
-                      borderColor: "var(--hr-border)",
                       color: "var(--hr-text)",
                     }}
                   />
@@ -2505,10 +2442,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     onChange={(e) =>
                       setBookmarkSort(e.target.value as typeof bookmarkSort)
                     }
-                    className="w-full rounded border px-1.5 py-0.5 text-[10px] outline-none"
+                    className="hr-select h-7 w-full px-2.5 text-[11px]"
                     style={{
                       backgroundColor: "var(--hr-bg)",
-                      borderColor: "var(--hr-border)",
                       color: "var(--hr-text-muted)",
                     }}
                   >
@@ -2522,10 +2458,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     </option>
                   </select>
                 </div>
-                <div className="flex-1 overflow-y-auto p-2">
+                <div className="flex-1 overflow-y-auto px-2.5 pb-3">
                 {filteredBookmarks.length === 0 ? (
                   <div
-                    className="px-2 py-6 text-center text-[11px]"
+                    className="px-2 py-8 text-center text-xs"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
                     {bookBookmarks.length === 0
@@ -2537,22 +2473,19 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     {filteredBookmarks.map((bm) => (
                       <div
                         key={bm.id}
-                        className="group flex items-start justify-between gap-1.5 rounded border p-2 text-[11px]"
-                        style={{
-                          backgroundColor: "var(--hr-bg)",
-                          borderColor: "var(--hr-border-subtle)",
-                        }}
+                        className="group flex items-start justify-between gap-1.5 rounded-xl p-2.5 text-xs transition-colors hover:bg-[var(--hr-hover)]"
+                        style={{ backgroundColor: "var(--hr-bg)" }}
                       >
                         <button
                           type="button"
                           onClick={() => handleJumpToBookmark(bm)}
                           className="min-w-0 flex-1 text-left"
                         >
-                          <div className="line-clamp-2 font-medium">
+                          <div className="line-clamp-2 text-[12px] font-medium">
                             {bm.label || bm.chapter_title}
                           </div>
                           <div
-                            className="mt-0.5 text-[10px]"
+                            className="mt-1 text-[11px] tabular-nums"
                             style={{ color: "var(--hr-text-faint)" }}
                           >
                             {bm.chapter_title} • {bm.percentage.toFixed(1)}%
@@ -2566,10 +2499,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                               prev.filter((x) => x.id !== bm.id),
                             );
                           }}
-                          className="opacity-0 group-hover:opacity-100"
+                          className="rounded-full p-1 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--hr-surface)]"
                           style={{ color: "var(--hr-red)" }}
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     ))}
@@ -2579,18 +2512,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               </>
             ) : (
               <>
-                <div
-                  className="space-y-1.5 border-b p-2"
-                  style={{ borderColor: "var(--hr-border-subtle)" }}
-                >
+                <div className="space-y-1.5 px-3 pb-2">
                   <input
                     value={noteFilter}
                     onChange={(e) => setNoteFilter(e.target.value)}
-                    placeholder="Filter catatan & sorotan..."
-                    className="w-full rounded border px-2 py-1 text-xs outline-none"
+                    placeholder="Filter catatan & sorotan…"
+                    className="h-8 w-full rounded-full px-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
                     style={{
                       backgroundColor: "var(--hr-bg)",
-                      borderColor: "var(--hr-border)",
                       color: "var(--hr-text)",
                     }}
                   />
@@ -2599,10 +2528,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     onChange={(e) =>
                       setNoteSort(e.target.value as typeof noteSort)
                     }
-                    className="w-full rounded border px-1.5 py-0.5 text-[10px] outline-none"
+                    className="hr-select h-7 w-full px-2.5 text-[11px]"
                     style={{
                       backgroundColor: "var(--hr-bg)",
-                      borderColor: "var(--hr-border)",
                       color: "var(--hr-text-muted)",
                     }}
                   >
@@ -2616,10 +2544,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     <option value="date_asc">Urut: Terlama</option>
                   </select>
                 </div>
-                <div className="flex-1 overflow-y-auto p-2">
+                <div className="flex-1 overflow-y-auto px-2.5 pb-3">
                 {filteredBookNotes.length === 0 ? (
                   <div
-                    className="px-2 py-6 text-center text-[11px]"
+                    className="px-2 py-8 text-center text-xs"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
                     {visibleBookNotes.length === 0
@@ -2631,11 +2559,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     {filteredBookNotes.map((note) => (
                       <div
                         key={note.id}
-                        className="rounded border border-l-3 p-2 text-[11px]"
+                        className="rounded-xl p-2.5 text-xs transition-colors"
                         style={{
                           backgroundColor: "var(--hr-bg)",
-                          borderColor: "var(--hr-border-subtle)",
-                          borderLeftColor: note.color_hex,
+                          borderLeft: `3px solid ${note.color_hex}`,
                         }}
                       >
                         <button
@@ -2643,30 +2570,31 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                           onClick={() => handleJumpToNote(note)}
                           className="block w-full text-left"
                         >
-                          <div className="line-clamp-3 italic">
+                          <div className="line-clamp-3 text-[12px] leading-snug italic">
                             “{note.quote_text}”
                           </div>
                           {note.note_content && (
                             <div
-                              className="mt-1 line-clamp-2 text-[10px]"
-                              style={{ color: "var(--hr-text)" }}
+                              className="mt-1.5 line-clamp-2 text-[11px]"
+                              style={{ color: "var(--hr-text-muted)" }}
                             >
                               {note.note_content}
                             </div>
                           )}
                         </button>
                         <div
-                          className="mt-1.5 flex items-center justify-between text-[10px]"
+                          className="mt-2 flex items-center justify-between text-[11px]"
                           style={{ color: "var(--hr-text-faint)" }}
                         >
-                          <span>{note.percentage.toFixed(1)}%</span>
+                          <span className="tabular-nums">{note.percentage.toFixed(1)}%</span>
                           <button
                             type="button"
                             onClick={() => {
                               setEditingNote(note);
                               setInspectorOpen(false);
                             }}
-                            style={{ color: "var(--hr-accent)" }}
+                            className="rounded-full px-2 py-0.5 font-medium hover:bg-[var(--hr-hover)]"
+                            style={{ color: "var(--hr-text)" }}
                           >
                             Edit
                           </button>
@@ -2737,7 +2665,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 className="pointer-events-none absolute top-0 right-5 z-20 flex h-7 w-5 items-end justify-center rounded-b pb-1 shadow-md"
                 style={{
                   backgroundColor: "var(--hr-amber)",
-                  color: "#1a1c21",
+                  color: "var(--hr-accent-fg)",
                 }}
               >
                 <BookmarkIcon className="h-3 w-3" />
@@ -2757,13 +2685,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       setInspectorOpen(false);
                     }}
                     title={pin.note.note_content}
-                    className="pointer-events-auto absolute flex h-4.5 w-4.5 items-center justify-center rounded-full border shadow-sm transition-transform hover:scale-110"
+                    className="pointer-events-auto absolute flex h-5 w-5 items-center justify-center rounded-full border shadow-sm transition-transform hover:scale-110"
                     style={{
                       left: `${pin.left}px`,
                       top: `${pin.top}px`,
                       backgroundColor: "var(--hr-elevated)",
                       borderColor: pin.note.color_hex,
-                      color: "var(--hr-accent)",
+                      color: "var(--hr-text)",
                     }}
                   >
                     <MessageSquare className="h-2.5 w-2.5" />
@@ -2789,27 +2717,28 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               zenParagraphs.length > 0 && (
                 <div
                   className="absolute inset-0 z-30 flex items-center justify-center p-6 backdrop-blur-xs"
-                  style={{ backgroundColor: "rgba(10, 12, 16, 0.72)" }}
+                  style={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div
-                    className="flex max-h-[82%] w-full max-w-2xl flex-col overflow-hidden rounded-lg border shadow-2xl"
+                    className="flex max-h-[82%] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border"
                     style={{
                       backgroundColor: effectivePaperColors.bg,
-                      borderColor: "var(--hr-accent)",
+                      borderColor: "var(--hr-border)",
                       color: effectivePaperColors.fg,
+                      boxShadow: "var(--hr-shadow)",
                     }}
                   >
                     <div
-                      className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
+                      className="flex items-center justify-between border-b px-5 py-3 text-xs"
                       style={{
-                        borderColor: "var(--hr-border)",
+                        borderColor: "var(--hr-border-subtle)",
                         backgroundColor: "var(--hr-surface)",
                         color: "var(--hr-text-muted)",
                       }}
                     >
-                      <span className="font-mono-hr font-medium">
-                        Kartu Fokus Zen · Paragraf{" "}
+                      <span className="font-medium tabular-nums">
+                        Fokus Zen · Paragraf{" "}
                         {Math.min(zenParagraphIndex + 1, zenParagraphs.length)}{" "}
                         / {zenParagraphs.length}
                       </span>
@@ -2820,18 +2749,15 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                             paragraph_focus_zen_card: false,
                           })
                         }
-                        className="flex items-center gap-1 rounded border px-2 py-0.5 text-[10px]"
-                        style={{
-                          borderColor: "var(--hr-border)",
-                          color: "var(--hr-text)",
-                        }}
+                        className="hr-btn-ghost"
+                        style={{ color: "var(--hr-text)" }}
                       >
-                        <X className="h-3 w-3" />
-                        <span>Tutup (Esc)</span>
+                        <X className="h-3.5 w-3.5" />
+                        <span>Tutup</span>
                       </button>
                     </div>
                     <div
-                      className="flex-1 overflow-y-auto px-8 py-7"
+                      className="flex-1 overflow-y-auto px-9 py-8"
                       style={{
                         fontFamily: proseInlineStyle.fontFamily,
                         fontSize: `${Math.min(typography.font_size_px + 2, 34)}px`,
@@ -2847,9 +2773,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       }
                     </div>
                     <div
-                      className="flex items-center justify-between border-t px-4 py-2 text-[11px]"
+                      className="flex items-center justify-between border-t px-5 py-3 text-xs"
                       style={{
-                        borderColor: "var(--hr-border)",
+                        borderColor: "var(--hr-border-subtle)",
                         backgroundColor: "var(--hr-surface)",
                         color: "var(--hr-text-muted)",
                       }}
@@ -2858,17 +2784,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                         type="button"
                         disabled={zenParagraphIndex <= 0}
                         onClick={() => stepZenParagraph(-1)}
-                        className="flex items-center gap-1 rounded border px-2.5 py-1 disabled:opacity-40"
-                        style={{
-                          backgroundColor: "var(--hr-bg)",
-                          borderColor: "var(--hr-border)",
-                          color: "var(--hr-text)",
-                        }}
+                        className="hr-pill-btn disabled:opacity-35"
+                        style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
-                        <span>Sebelumnya (↑)</span>
+                        <span>Sebelumnya</span>
                       </button>
-                      <span className="truncate px-2 text-[10px]">
+                      <span className="truncate px-3 text-[11px]">
                         {session.sections[currentSection]?.title ??
                           `Bagian ${currentSection + 1}`}
                       </span>
@@ -2876,14 +2798,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                         type="button"
                         disabled={zenParagraphIndex >= zenParagraphs.length - 1}
                         onClick={() => stepZenParagraph(1)}
-                        className="flex items-center gap-1 rounded border px-2.5 py-1 disabled:opacity-40"
-                        style={{
-                          backgroundColor: "var(--hr-bg)",
-                          borderColor: "var(--hr-border)",
-                          color: "var(--hr-text)",
-                        }}
+                        className="hr-pill-btn disabled:opacity-35"
+                        style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
                       >
-                        <span>Berikutnya (↓)</span>
+                        <span>Berikutnya</span>
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -2894,18 +2812,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             {/* Floating Return Banner after TOC / Footnote / Cross-Link Jump */}
             {returnBanner && (
               <div
-                className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3 py-1.5 text-xs shadow-xl"
-                style={{
-                  backgroundColor: "var(--hr-elevated)",
-                  borderColor: "var(--hr-accent)",
-                  color: "var(--hr-text)",
-                }}
+                className="hr-popover absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs"
+                style={{ color: "var(--hr-text)" }}
               >
                 <button
                   type="button"
                   onClick={handleReturnToPrevious}
                   className="flex items-center gap-1.5 font-medium"
-                  style={{ color: "var(--hr-accent)" }}
+                  style={{ color: "var(--hr-text)" }}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Kembali ke {returnBanner.label}</span>
@@ -2913,9 +2827,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 <button
                   type="button"
                   onClick={() => setReturnBanner(null)}
+                  className="rounded-full p-0.5 hover:bg-[var(--hr-hover)]"
                   style={{ color: "var(--hr-text-faint)" }}
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}
@@ -2925,16 +2840,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 className="flex h-full items-center justify-center text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Memuat bab...
+                Memuat bab…
               </div>
             ) : sectionError ? (
               <div className="mx-auto max-w-xl p-8 text-xs">
                 <div
-                  className="rounded border p-4"
-                  style={{
-                    borderColor: "var(--hr-red)",
-                    color: "var(--hr-red)",
-                  }}
+                  className="hr-card rounded-2xl p-5"
+                  style={{ color: "var(--hr-red)" }}
                 >
                   {sectionError}
                 </div>
@@ -3017,7 +2929,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 />
 
                 <div
-                  className="mx-auto mb-10 flex max-w-2xl items-center justify-between border-t px-6 pt-4 text-xs"
+                  className="mx-auto mb-10 flex max-w-2xl items-center justify-between border-t px-6 pt-5 text-xs"
                   style={{ borderColor: "var(--hr-border-subtle)" }}
                 >
                   <button
@@ -3026,11 +2938,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     onClick={() =>
                       goToSection(currentSection - 1, { pageGoal: "start" })
                     }
-                    className="flex items-center gap-1 rounded border px-3 py-1.5 disabled:opacity-40"
-                    style={{
-                      backgroundColor: "var(--hr-surface)",
-                      borderColor: "var(--hr-border)",
-                    }}
+                    className="hr-pill-btn disabled:opacity-35"
+                    style={{ color: "var(--hr-text)" }}
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                     <span>Bab Sebelumnya</span>
@@ -3041,11 +2950,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     onClick={() =>
                       goToSection(currentSection + 1, { pageGoal: "start" })
                     }
-                    className="flex items-center gap-1 rounded border px-3 py-1.5 disabled:opacity-40"
-                    style={{
-                      backgroundColor: "var(--hr-surface)",
-                      borderColor: "var(--hr-border)",
-                    }}
+                    className="hr-pill-btn disabled:opacity-35"
+                    style={{ color: "var(--hr-text)" }}
                   >
                     <span>Bab Berikutnya</span>
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -3105,14 +3011,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
       {/* Slim Chapter / Page Progress Scrubber + Live Session Timer & EWMA ETA */}
       <div
-        className="flex h-8 shrink-0 items-center gap-3 border-t px-4 text-[11px]"
+        className="flex h-10 shrink-0 items-center gap-3 border-t px-5 text-[12px]"
         style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
+          backgroundColor: "var(--hr-bg)",
+          borderColor: "var(--hr-border-subtle)",
           color: "var(--hr-text-muted)",
         }}
       >
-        <span className="font-mono-hr shrink-0">
+        <span className="shrink-0 font-medium tabular-nums">
           {computedProgressPct.toFixed(1)}%
         </span>
         <input
@@ -3132,24 +3038,24 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               goToSection(val, { pageGoal: "start" });
             }
           }}
-          className="flex-1 accent-[var(--hr-accent)]"
+          className="flex-1"
         />
         {etaLabel && (
           <span
-            className="hidden shrink-0 text-[10px] md:inline"
-            style={{ color: "var(--hr-accent)" }}
+            className="hidden shrink-0 text-[11px] md:inline"
+            style={{ color: "var(--hr-text-muted)" }}
           >
             {etaLabel}
           </span>
         )}
         <span
-          className="font-mono-hr hidden shrink-0 text-[10px] sm:inline"
+          className="hidden shrink-0 text-[11px] tabular-nums sm:inline"
           style={{ color: "var(--hr-text-faint)" }}
           title="Durasi sesi baca aktif"
         >
           Sesi {formatDurationCompact(sessionSeconds)}
         </span>
-        <span className="font-mono-hr shrink-0">
+        <span className="shrink-0 tabular-nums">
           {isPaginated
             ? `Hal ${currentPage + 1}/${totalPages} · ${currentSection + 1}/${totalUnits}`
             : `${currentSection + 1}/${totalUnits}`}
@@ -3210,41 +3116,40 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           onClick={() => setOverlapPicker(null)}
         >
           <div
-            className="fixed w-72 overflow-hidden rounded-md border shadow-2xl"
+            className="hr-popover fixed w-76 overflow-hidden"
             style={{
               left: `${Math.min(
                 Math.max(12, overlapPicker.x),
-                Math.max(12, window.innerWidth - 300),
+                Math.max(12, window.innerWidth - 316),
               )}px`,
               top: `${Math.min(
                 Math.max(12, overlapPicker.y + 8),
-                Math.max(12, window.innerHeight - 240),
+                Math.max(12, window.innerHeight - 250),
               )}px`,
-              backgroundColor: "var(--hr-elevated)",
-              borderColor: "var(--hr-border)",
               color: "var(--hr-text)",
             }}
             onClick={(e) => e.stopPropagation()}
           >
             <div
-              className="flex items-center justify-between border-b px-2.5 py-1.5 text-[10px] font-semibold uppercase"
+              className="flex items-center justify-between border-b px-3.5 py-2.5 text-xs font-medium"
               style={{
                 borderColor: "var(--hr-border-subtle)",
-                color: "var(--hr-text-faint)",
+                color: "var(--hr-text-muted)",
               }}
             >
               <span>
-                Pilih Sorotan ({overlapPicker.notes.length} bertumpuk)
+                Pilih Sorotan ({overlapPicker.notes.length})
               </span>
               <button
                 type="button"
                 onClick={() => setOverlapPicker(null)}
-                style={{ color: "var(--hr-text-muted)" }}
+                className="hr-icon-btn"
+                style={{ width: 24, height: 24 }}
               >
-                <X className="h-3 w-3" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="max-h-56 divide-y overflow-y-auto p-1">
+            <div className="max-h-56 space-y-0.5 overflow-y-auto p-1.5">
               {overlapPicker.notes.map((n) => (
                 <button
                   key={n.id}
@@ -3254,24 +3159,21 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     setEditingNote(n);
                     setInspectorOpen(false);
                   }}
-                  className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors hover:opacity-90"
-                  style={{
-                    borderColor: "var(--hr-border-subtle)",
-                  }}
+                  className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors hover:bg-[var(--hr-hover)]"
                 >
                   <span
-                    className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full border"
+                    className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full"
                     style={{
                       backgroundColor: n.color_hex,
-                      borderColor: "var(--hr-border)",
+                      boxShadow: "inset 0 0 0 1px rgba(128,128,128,0.3)",
                     }}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="line-clamp-2 italic">“{n.quote_text}”</div>
+                    <div className="line-clamp-2 text-[12px] italic">“{n.quote_text}”</div>
                     {n.note_content && (
                       <div
-                        className="mt-0.5 line-clamp-1 text-[10px]"
-                        style={{ color: "var(--hr-accent)" }}
+                        className="mt-0.5 line-clamp-1 text-[11px]"
+                        style={{ color: "var(--hr-text-muted)" }}
                       >
                         {n.note_content}
                       </div>

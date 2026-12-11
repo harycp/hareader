@@ -255,15 +255,9 @@ export function NotesWorkspace({
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Top Filter & Export Bar */}
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3 text-xs"
-          style={{
-            backgroundColor: "var(--hr-surface)",
-            borderColor: "var(--hr-border)",
-          }}
-        >
-          <div className="flex items-center gap-1">
+        {/* Clean Top Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-7 pt-5 pb-3">
+          <div className="hr-segment flex-wrap">
             {(
               [
                 {
@@ -292,15 +286,8 @@ export function NotesWorkspace({
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className="flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium"
-                style={{
-                  backgroundColor:
-                    tab === t.id ? "var(--hr-selected)" : "var(--hr-bg)",
-                  borderColor:
-                    tab === t.id ? "var(--hr-accent)" : "var(--hr-border)",
-                  color:
-                    tab === t.id ? "var(--hr-accent)" : "var(--hr-text-muted)",
-                }}
+                className="hr-segment-btn tabular-nums"
+                data-active={tab === t.id}
               >
                 {t.icon}
                 <span>{t.label}</span>
@@ -308,134 +295,98 @@ export function NotesWorkspace({
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void handleImport()}
-              className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px]"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-text)",
-              }}
+              className="hr-pill-btn"
+              style={{ color: "var(--hr-text)" }}
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>Impor JSON/CSV</span>
+              <span>Impor</span>
             </button>
             <button
               type="button"
               onClick={() => setExportOpen((v) => !v)}
-              className="flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium"
-              style={{
-                backgroundColor: "var(--hr-selected)",
-                borderColor: "var(--hr-accent)",
-                color: "var(--hr-accent)",
-              }}
+              className="hr-btn-primary-sm"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Ekspor 6 Format</span>
+              <span>Ekspor</span>
             </button>
           </div>
         </div>
 
-        {/* Inline Export Format Panel */}
+        {/* Collapsible Export Card */}
         {exportOpen && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-2.5 text-xs"
-            style={{
-              backgroundColor: "var(--hr-elevated)",
-              borderColor: "var(--hr-border)",
-            }}
-          >
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span style={{ color: "var(--hr-text-muted)" }}>Format:</span>
-              {(["md", "pdf", "html", "json", "csv", "txt"] as const).map(
-                (fmt) => (
-                  <button
-                    key={fmt}
-                    type="button"
-                    onClick={() => setExportFormat(fmt)}
-                    className="font-mono-hr rounded border px-2 py-0.5 text-[11px] uppercase"
-                    style={{
-                      backgroundColor:
-                        exportFormat === fmt
-                          ? "var(--hr-selected)"
-                          : "var(--hr-bg)",
-                      borderColor:
-                        exportFormat === fmt
-                          ? "var(--hr-accent)"
-                          : "var(--hr-border)",
-                      color:
-                        exportFormat === fmt
-                          ? "var(--hr-accent)"
-                          : "var(--hr-text-muted)",
-                    }}
-                  >
-                    {fmt}
-                  </button>
-                ),
-              )}
+          <div className="hr-card mx-7 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className="text-xs font-medium"
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                Format ekspor
+              </span>
+              <div className="hr-segment">
+                {(["md", "pdf", "html", "json", "csv", "txt"] as const).map(
+                  (fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => setExportFormat(fmt)}
+                      className="hr-segment-btn uppercase"
+                      data-active={exportFormat === fmt}
+                    >
+                      {fmt}
+                    </button>
+                  ),
+                )}
+              </div>
               {!selectedBookId && (
-                <label className="ml-2 flex cursor-pointer items-center gap-1 text-[11px]">
+                <label className="ml-1 flex cursor-pointer items-center gap-2 text-xs">
                   <input
                     type="checkbox"
                     checked={bundleZip}
                     onChange={(e) => setBundleZip(e.target.checked)}
-                    className="accent-[var(--hr-accent)]"
                   />
-                  <span>Bundel ZIP per Buku</span>
+                  <span style={{ color: "var(--hr-text-muted)" }}>
+                    Bundel ZIP per buku
+                  </span>
                 </label>
               )}
             </div>
             <button
               type="button"
               onClick={() => void handleExport()}
-              className="rounded border px-3 py-1 text-[11px] font-medium"
-              style={{
-                backgroundColor: "var(--hr-selected)",
-                borderColor: "var(--hr-accent)",
-                color: "var(--hr-accent)",
-              }}
+              className="hr-btn-primary-sm"
             >
               Simpan Sekarang
             </button>
           </div>
         )}
 
-        {/* Filter Controls */}
-        <div
-          className="flex flex-wrap items-center gap-2 border-b px-5 py-2.5 text-xs"
-          style={{ borderColor: "var(--hr-border-subtle)" }}
-        >
-          <div
-            className="flex min-w-52 flex-1 items-center gap-1.5 rounded border px-2 py-1"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border)",
-            }}
+        {/* Pill Search & Filters */}
+        <div className="flex flex-wrap items-center gap-2 px-7 pb-3 text-xs">
+          <label
+            className="flex h-9 min-w-56 flex-1 items-center gap-2 rounded-full px-3.5"
+            style={{ backgroundColor: "var(--hr-surface)" }}
           >
             <Search
-              className="h-3.5 w-3.5"
+              className="h-4 w-4 shrink-0"
               style={{ color: "var(--hr-text-faint)" }}
             />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari kutipan, catatan, bab (FTS5)..."
-              className="w-full bg-transparent text-xs outline-none"
+              placeholder="Cari kutipan, catatan, atau bab…"
+              className="w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--hr-text-faint)]"
               style={{ color: "var(--hr-text)" }}
             />
-          </div>
+          </label>
 
           <select
             value={selectedBookId}
             onChange={(e) => setSelectedBookId(e.target.value)}
-            className="max-w-56 rounded border px-2 py-1 text-xs outline-none"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border)",
-              color: "var(--hr-text)",
-            }}
+            className="hr-select h-9 max-w-56 rounded-full px-3.5 text-xs"
           >
             <option value="">Semua Buku ({books.length})</option>
             {books.map((b) => (
@@ -452,12 +403,7 @@ export function NotesWorkspace({
                 onChange={(e) =>
                   setSelectedStyle(e.target.value as HighlightStyle | "")
                 }
-                className="rounded border px-2 py-1 text-xs outline-none"
-                style={{
-                  backgroundColor: "var(--hr-bg)",
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-text)",
-                }}
+                className="hr-select h-9 rounded-full px-3.5 text-xs"
               >
                 <option value="">Semua Gaya</option>
                 <option value="background">Sorotan</option>
@@ -473,71 +419,62 @@ export function NotesWorkspace({
                     e.target.value as NonNullable<NoteFilter["sort_by"]>,
                   )
                 }
-                className="rounded border px-2 py-1 text-xs outline-none"
-                style={{
-                  backgroundColor: "var(--hr-bg)",
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-text)",
-                }}
+                className="hr-select h-9 rounded-full px-3.5 text-xs"
               >
                 <option value="date_desc">Terbaru</option>
                 <option value="date_asc">Terlama</option>
-                <option value="progress_asc">Urutan Bab (Awal→Akhir)</option>
-                <option value="progress_desc">Urutan Bab (Akhir→Awal)</option>
+                <option value="progress_asc">Bab (Awal → Akhir)</option>
+                <option value="progress_desc">Bab (Akhir → Awal)</option>
               </select>
             </>
           )}
         </div>
 
-        {/* Color Swatch + Multi-Tag AND Filter Row */}
+        {/* Color Swatch + Multi-Tag Filter Pills */}
         {tab !== "bookmarks" && (
-          <div
-            className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b px-5 py-2 text-[11px]"
-            style={{ borderColor: "var(--hr-border-subtle)" }}
-          >
-            {/* Highlight Color Swatch Filter */}
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-7 pb-3 text-xs">
+            <div className="flex items-center gap-2">
               <Palette
-                className="h-3 w-3"
+                className="h-3.5 w-3.5"
                 style={{ color: "var(--hr-text-faint)" }}
               />
-              {colorOptions.slice(0, 10).map((hex) => {
-                const active =
-                  selectedColor.toUpperCase() === hex.toUpperCase();
-                return (
-                  <button
-                    key={hex}
-                    type="button"
-                    title={`Filter warna ${hex}`}
-                    onClick={() => setSelectedColor(active ? "" : hex)}
-                    className="h-4 w-4 rounded-full border transition-transform hover:scale-110"
-                    style={{
-                      backgroundColor: hex,
-                      borderColor: active
-                        ? "var(--hr-accent)"
-                        : "rgba(128,128,128,0.45)",
-                      boxShadow: active ? "0 0 0 2px var(--hr-accent)" : "none",
-                    }}
-                  />
-                );
-              })}
+              <div className="flex items-center gap-1.5">
+                {colorOptions.slice(0, 10).map((hex) => {
+                  const active =
+                    selectedColor.toUpperCase() === hex.toUpperCase();
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      title={`Filter warna ${hex}`}
+                      onClick={() => setSelectedColor(active ? "" : hex)}
+                      className="h-4 w-4 rounded-full transition-transform hover:scale-110"
+                      style={{
+                        backgroundColor: hex,
+                        boxShadow: active
+                          ? "0 0 0 2px var(--hr-bg), 0 0 0 3.5px var(--hr-text)"
+                          : "inset 0 0 0 1px var(--hr-border)",
+                      }}
+                    />
+                  );
+                })}
+              </div>
               {selectedColor && (
                 <button
                   type="button"
                   onClick={() => setSelectedColor("")}
-                  className="ml-0.5 text-[10px] underline"
-                  style={{ color: "var(--hr-text-faint)" }}
+                  className="text-[11px] hover:underline"
+                  style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Reset Warna
+                  Reset
                 </button>
               )}
             </div>
 
-            {/* Multi-Tag AND Filter */}
             {allTags.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <Tag
-                  className="h-3 w-3"
+                  className="h-3.5 w-3.5"
                   style={{ color: "var(--hr-text-faint)" }}
                 />
                 {allTags.map((tag) => {
@@ -547,18 +484,8 @@ export function NotesWorkspace({
                       key={tag}
                       type="button"
                       onClick={() => toggleTagFilter(tag)}
-                      className="rounded-full border px-2 py-0.5 text-[10px]"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--hr-selected)"
-                          : "var(--hr-bg)",
-                        borderColor: active
-                          ? "var(--hr-accent)"
-                          : "var(--hr-border)",
-                        color: active
-                          ? "var(--hr-accent)"
-                          : "var(--hr-text-muted)",
-                      }}
+                      className="hr-pill-btn h-6 px-2.5 text-[11px]"
+                      data-active={active}
                     >
                       #{tag}
                     </button>
@@ -568,10 +495,10 @@ export function NotesWorkspace({
                   <button
                     type="button"
                     onClick={() => setSelectedTags([])}
-                    className="ml-1 text-[10px] underline"
-                    style={{ color: "var(--hr-text-faint)" }}
+                    className="ml-1 text-[11px] hover:underline"
+                    style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Reset Tag
+                    Reset
                   </button>
                 )}
               </div>
@@ -579,55 +506,51 @@ export function NotesWorkspace({
           </div>
         )}
 
-        {/* List Area */}
-        <div className="flex-1 overflow-y-auto p-5">
+        {/* Content List / Grid */}
+        <div className="flex-1 overflow-y-auto px-7 pt-1 pb-8">
           {loading ? (
             <div
-              className="py-10 text-center text-xs"
+              className="py-14 text-center text-xs"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Memuat pengetahuan lokal...
+              Memuat catatan…
             </div>
           ) : tab === "bookmarks" ? (
             filteredBookmarks.length === 0 ? (
               <div
-                className="py-12 text-center text-xs"
+                className="py-16 text-center text-sm"
                 style={{ color: "var(--hr-text-faint)" }}
               >
                 Belum ada bookmark yang tersimpan.
               </div>
             ) : (
-              <div className="mx-auto flex max-w-4xl flex-col gap-2">
+              <div className="mx-auto flex max-w-4xl flex-col gap-2.5">
                 {filteredBookmarks.map((bm) => {
                   const book = booksById[bm.book_id];
                   return (
                     <div
                       key={bm.id}
-                      className="flex items-center justify-between gap-3 rounded-md border p-3 text-xs"
-                      style={{
-                        backgroundColor: "var(--hr-surface)",
-                        borderColor: "var(--hr-border)",
-                      }}
+                      className="hr-card flex items-center justify-between gap-4 rounded-2xl px-4 py-3.5 text-xs"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <BookmarkIcon
-                            className="h-3.5 w-3.5 shrink-0"
+                            className="h-4 w-4 shrink-0"
                             style={{ color: "var(--hr-amber)" }}
                           />
-                          <span className="truncate font-semibold">
+                          <span className="truncate text-[13px] font-semibold">
                             {bm.label || bm.chapter_title}
                           </span>
                         </div>
                         <div
-                          className="mt-1 truncate text-[11px]"
+                          className="mt-1 truncate text-xs tabular-nums"
                           style={{ color: "var(--hr-text-muted)" }}
                         >
                           {book?.title ?? "Buku"} • {bm.chapter_title} •{" "}
                           {bm.percentage.toFixed(1)}%
                         </div>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -637,26 +560,23 @@ export function NotesWorkspace({
                               xpath: bm.xpath,
                             })
                           }
-                          className="flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
+                          className="hr-pill-btn"
                           style={{
-                            backgroundColor: "var(--hr-selected)",
-                            borderColor: "var(--hr-accent)",
-                            color: "var(--hr-accent)",
+                            backgroundColor: "var(--hr-bg)",
+                            color: "var(--hr-text)",
                           }}
                         >
-                          <ExternalLink className="h-3 w-3" />
+                          <ExternalLink className="h-3.5 w-3.5" />
                           <span>Buka</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDeleteBookmark(bm.id)}
-                          className="rounded border p-1"
-                          style={{
-                            borderColor: "var(--hr-border)",
-                            color: "var(--hr-red)",
-                          }}
+                          title="Hapus bookmark"
+                          className="hr-icon-btn"
+                          style={{ color: "var(--hr-red)" }}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
@@ -666,40 +586,42 @@ export function NotesWorkspace({
             )
           ) : visibleNotes.length === 0 ? (
             <div
-              className="py-12 text-center text-xs"
+              className="py-16 text-center text-sm"
               style={{ color: "var(--hr-text-faint)" }}
             >
               Belum ada sorotan atau catatan yang cocok dengan filter ini.
             </div>
           ) : (
-            <div className="mx-auto grid max-w-5xl grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="mx-auto grid max-w-5xl grid-cols-1 gap-4 md:grid-cols-2">
               {visibleNotes.map((note) => {
                 const book = booksById[note.book_id];
+                const isSelected = editingNote?.id === note.id;
                 return (
                   <div
                     key={note.id}
-                    className="flex flex-col justify-between rounded-md border p-3.5 text-xs transition-colors"
+                    className="hr-card flex flex-col justify-between rounded-2xl p-4 text-xs transition-colors"
                     style={{
-                      backgroundColor: "var(--hr-surface)",
-                      borderColor:
-                        editingNote?.id === note.id
-                          ? "var(--hr-accent)"
-                          : "var(--hr-border)",
+                      boxShadow: isSelected
+                        ? "0 0 0 1.5px var(--hr-text)"
+                        : undefined,
                     }}
                   >
                     <div>
-                      <div className="mb-2 flex items-center justify-between gap-2 text-[10px]">
+                      <div className="mb-2.5 flex items-center justify-between gap-2 text-[11px]">
                         <span
-                          className="flex min-w-0 items-center gap-1 truncate font-semibold"
-                          style={{ color: "var(--hr-accent)" }}
+                          className="flex min-w-0 items-center gap-1.5 truncate font-semibold"
+                          style={{ color: "var(--hr-text)" }}
                         >
-                          <BookOpen className="h-3 w-3 shrink-0" />
+                          <BookOpen
+                            className="h-3.5 w-3.5 shrink-0"
+                            style={{ color: "var(--hr-text-muted)" }}
+                          />
                           <span className="truncate">
                             {book?.title ?? "Buku"}
                           </span>
                         </span>
                         <span
-                          className="font-mono-hr shrink-0"
+                          className="shrink-0 tabular-nums"
                           style={{ color: "var(--hr-text-faint)" }}
                         >
                           {note.percentage.toFixed(1)}%
@@ -707,10 +629,10 @@ export function NotesWorkspace({
                       </div>
 
                       <blockquote
-                        className="rounded border-l-3 px-2.5 py-1.5 text-xs leading-relaxed"
+                        className="rounded-xl px-3 py-2 text-[13px] leading-relaxed"
                         style={{
                           backgroundColor: "var(--hr-bg)",
-                          borderLeftColor: note.color_hex,
+                          borderLeft: `3px solid ${note.color_hex}`,
                         }}
                       >
                         “{note.quote_text}”
@@ -718,7 +640,7 @@ export function NotesWorkspace({
 
                       {note.note_content.trim() && (
                         <p
-                          className="mt-2 line-clamp-4 whitespace-pre-wrap text-xs leading-relaxed"
+                          className="mt-2.5 line-clamp-4 whitespace-pre-wrap text-[13px] leading-relaxed"
                           style={{ color: "var(--hr-text)" }}
                         >
                           {note.note_content}
@@ -726,13 +648,13 @@ export function NotesWorkspace({
                       )}
 
                       {note.tags.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1">
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
                           {note.tags.map((t) => (
                             <span
                               key={t}
-                              className="rounded-full border px-1.5 py-0.5 text-[10px]"
+                              className="rounded-full px-2.5 py-0.5 text-[11px]"
                               style={{
-                                borderColor: "var(--hr-border)",
+                                backgroundColor: "var(--hr-bg)",
                                 color: "var(--hr-text-muted)",
                               }}
                             >
@@ -744,16 +666,16 @@ export function NotesWorkspace({
                     </div>
 
                     <div
-                      className="mt-3 flex items-center justify-between border-t pt-2 text-[10px]"
+                      className="mt-3.5 flex items-center justify-between border-t pt-2.5 text-[11px]"
                       style={{ borderColor: "var(--hr-border-subtle)" }}
                     >
                       <span
-                        className="truncate"
+                        className="truncate pr-2"
                         style={{ color: "var(--hr-text-faint)" }}
                       >
                         {note.chapter_title}
                       </span>
-                      <div className="flex items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
                           onClick={() => {
@@ -763,22 +685,16 @@ export function NotesWorkspace({
                             onStatus("Catatan disalin sebagai Markdown.");
                           }}
                           title="Salin sebagai Markdown"
-                          className="rounded border p-1 hover:opacity-80"
-                          style={{
-                            borderColor: "var(--hr-border)",
-                            color: "var(--hr-text-muted)",
-                          }}
+                          className="hr-icon-btn"
+                          style={{ width: 28, height: 28 }}
                         >
-                          <Copy className="h-3 w-3" />
+                          <Copy className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingNote(note)}
-                          className="rounded border px-2 py-0.5 hover:opacity-80"
-                          style={{
-                            borderColor: "var(--hr-border)",
-                            color: "var(--hr-text)",
-                          }}
+                          className="hr-btn-ghost h-7 px-2.5"
+                          style={{ color: "var(--hr-text)" }}
                         >
                           Edit
                         </button>
@@ -796,13 +712,10 @@ export function NotesWorkspace({
                             })
                           }
                           title="Kartu Kutipan"
-                          className="rounded border p-1 hover:opacity-80"
-                          style={{
-                            borderColor: "var(--hr-border)",
-                            color: "var(--hr-text-muted)",
-                          }}
+                          className="hr-icon-btn"
+                          style={{ width: 28, height: 28 }}
                         >
-                          <ImageIcon className="h-3 w-3" />
+                          <ImageIcon className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
@@ -813,11 +726,10 @@ export function NotesWorkspace({
                             })
                           }
                           title="Buka di Buku"
-                          className="flex items-center gap-0.5 rounded border px-1.5 py-0.5"
+                          className="hr-pill-btn h-7 px-2.5 text-[11px]"
                           style={{
-                            backgroundColor: "var(--hr-selected)",
-                            borderColor: "var(--hr-accent)",
-                            color: "var(--hr-accent)",
+                            backgroundColor: "var(--hr-bg)",
+                            color: "var(--hr-text)",
                           }}
                         >
                           <ExternalLink className="h-3 w-3" />

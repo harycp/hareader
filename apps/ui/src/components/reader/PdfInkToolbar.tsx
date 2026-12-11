@@ -47,7 +47,7 @@ const INK_SWATCHES = [
   "#EF4444",
   "#F59E0B",
   "#10B981",
-  "#3B82F6",
+  "#475569",
   "#A855F7",
   "#111827",
 ];
@@ -75,7 +75,7 @@ export function PdfInkToolbar({
 
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
+      className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs"
       style={{
         backgroundColor: "var(--hr-bg)",
         borderColor: "var(--hr-border-subtle)",
@@ -87,7 +87,7 @@ export function PdfInkToolbar({
           [
             {
               id: "read",
-              label: "Baca & Pilih",
+              label: "Pilih",
               icon: <MousePointer2 className="h-3.5 w-3.5" />,
             },
             {
@@ -112,12 +112,12 @@ export function PdfInkToolbar({
             },
             {
               id: "eraser_partial",
-              label: "Hapus Sebagian",
+              label: "Hapus sebagian",
               icon: <Eraser className="h-3.5 w-3.5" />,
             },
             {
               id: "eraser_stroke",
-              label: "Hapus Goresan",
+              label: "Hapus goresan",
               icon: <Eraser className="h-3.5 w-3.5 opacity-60" />,
             },
           ] as { id: ActiveInkTool; label: string; icon: React.ReactNode }[]
@@ -144,12 +144,9 @@ export function PdfInkToolbar({
                   onChange({ tool: item.id });
                 }
               }}
-              className="flex items-center gap-1 rounded border px-2 py-0.5 transition-colors"
-              style={{
-                backgroundColor: active ? "var(--hr-selected)" : "var(--hr-surface)",
-                borderColor: active ? "var(--hr-accent)" : "var(--hr-border)",
-                color: active ? "var(--hr-accent)" : "var(--hr-text-muted)",
-              }}
+              className="hr-btn-ghost"
+              data-active={active}
+              style={{ height: 28 }}
             >
               {item.icon}
               <span className="hidden md:inline">{item.label}</span>
@@ -160,32 +157,50 @@ export function PdfInkToolbar({
 
       {/* Center: Contextual Tool Properties */}
       {isDrawing && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3">
           {state.tool === "shape" && (
             <div className="flex items-center gap-0.5">
               {(
                 [
-                  { id: "rect", icon: <Square className="h-3 w-3" />, title: "Persegi" },
-                  { id: "circle", icon: <Circle className="h-3 w-3" />, title: "Lingkaran" },
-                  { id: "ellipse", icon: <span className="text-[10px]">⬭</span>, title: "Elips" },
-                  { id: "line", icon: <Minus className="h-3 w-3" />, title: "Garis" },
-                  { id: "arrow", icon: <ArrowRight className="h-3 w-3" />, title: "Panah" },
-                ] as { id: InkShapeKind; icon: React.ReactNode; title: string }[]
+                  {
+                    id: "rect",
+                    icon: <Square className="h-3.5 w-3.5" />,
+                    title: "Persegi",
+                  },
+                  {
+                    id: "circle",
+                    icon: <Circle className="h-3.5 w-3.5" />,
+                    title: "Lingkaran",
+                  },
+                  {
+                    id: "ellipse",
+                    icon: <span className="text-[11px]">⬭</span>,
+                    title: "Elips",
+                  },
+                  {
+                    id: "line",
+                    icon: <Minus className="h-3.5 w-3.5" />,
+                    title: "Garis",
+                  },
+                  {
+                    id: "arrow",
+                    icon: <ArrowRight className="h-3.5 w-3.5" />,
+                    title: "Panah",
+                  },
+                ] as {
+                  id: InkShapeKind;
+                  icon: React.ReactNode;
+                  title: string;
+                }[]
               ).map((sh) => (
                 <button
                   key={sh.id}
                   type="button"
                   title={sh.title}
                   onClick={() => onChange({ shape: sh.id })}
-                  className="flex h-6 w-6 items-center justify-center rounded border"
-                  style={{
-                    backgroundColor:
-                      state.shape === sh.id ? "var(--hr-selected)" : "var(--hr-surface)",
-                    borderColor:
-                      state.shape === sh.id ? "var(--hr-accent)" : "var(--hr-border)",
-                    color:
-                      state.shape === sh.id ? "var(--hr-accent)" : "var(--hr-text-muted)",
-                  }}
+                  className="hr-icon-btn"
+                  data-active={state.shape === sh.id}
+                  style={{ width: 28, height: 28 }}
                 >
                   {sh.icon}
                 </button>
@@ -193,59 +208,70 @@ export function PdfInkToolbar({
             </div>
           )}
 
-          {state.tool !== "eraser_partial" && state.tool !== "eraser_stroke" && (
-            <div className="flex items-center gap-1">
-              {INK_SWATCHES.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  onClick={() => onChange({ color: hex })}
-                  className="h-4 w-4 rounded-full border"
-                  style={{
-                    backgroundColor: hex,
-                    borderColor:
-                      state.color.toLowerCase() === hex.toLowerCase()
-                        ? "var(--hr-accent)"
-                        : "rgba(128,128,128,0.45)",
-                  }}
+          {state.tool !== "eraser_partial" &&
+            state.tool !== "eraser_stroke" && (
+              <div className="flex items-center gap-1.5">
+                {INK_SWATCHES.map((hex) => {
+                  const active =
+                    state.color.toLowerCase() === hex.toLowerCase();
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => onChange({ color: hex })}
+                      className="h-4 w-4 rounded-full transition-transform hover:scale-110"
+                      style={{
+                        backgroundColor: hex,
+                        boxShadow: active
+                          ? "0 0 0 2px var(--hr-bg), 0 0 0 3.5px var(--hr-text)"
+                          : "inset 0 0 0 1px rgba(128,128,128,0.35)",
+                      }}
+                    />
+                  );
+                })}
+                <input
+                  type="color"
+                  value={state.color}
+                  onChange={(e) => onChange({ color: e.target.value })}
+                  className="h-4.5 w-4.5 cursor-pointer border-0 bg-transparent p-0"
                 />
-              ))}
-              <input
-                type="color"
-                value={state.color}
-                onChange={(e) => onChange({ color: e.target.value })}
-                className="h-4.5 w-4.5 cursor-pointer border-0 bg-transparent p-0"
-              />
-            </div>
-          )}
+              </div>
+            )}
 
           {state.tool === "text" ? (
-            <div className="flex items-center gap-1">
-              <span style={{ color: "var(--hr-text-faint)" }}>Ukuran</span>
+            <div className="flex items-center gap-1.5">
+              <span style={{ color: "var(--hr-text-muted)" }}>Ukuran</span>
               <input
                 type="range"
                 min={10}
                 max={42}
                 value={state.fontSizePx}
-                onChange={(e) => onChange({ fontSizePx: Number(e.target.value) })}
-                className="w-16 accent-[var(--hr-accent)]"
+                onChange={(e) =>
+                  onChange({ fontSizePx: Number(e.target.value) })
+                }
+                className="w-16"
               />
-              <span className="font-mono-hr w-7">{state.fontSizePx}</span>
+              <span className="w-6 tabular-nums">{state.fontSizePx}</span>
             </div>
           ) : (
-            <div className="flex items-center gap-1">
-              <span style={{ color: "var(--hr-text-faint)" }}>
+            <div className="flex items-center gap-1.5">
+              <span style={{ color: "var(--hr-text-muted)" }}>
                 {state.tool.startsWith("eraser") ? "Radius" : "Tebal"}
               </span>
               <input
                 type="range"
                 min={1}
-                max={state.tool === "highlighter" || state.tool.startsWith("eraser") ? 36 : 16}
+                max={
+                  state.tool === "highlighter" ||
+                  state.tool.startsWith("eraser")
+                    ? 36
+                    : 16
+                }
                 value={state.widthPx}
                 onChange={(e) => onChange({ widthPx: Number(e.target.value) })}
-                className="w-16 accent-[var(--hr-accent)]"
+                className="w-16"
               />
-              <span className="font-mono-hr w-6">{state.widthPx}</span>
+              <span className="w-5 tabular-nums">{state.widthPx}</span>
             </div>
           )}
 
@@ -255,12 +281,7 @@ export function PdfInkToolbar({
               onChange={(e) =>
                 onChange({ lineStyle: e.target.value as InkLineStyle })
               }
-              className="rounded border px-1.5 py-0.5 text-[10px] outline-none"
-              style={{
-                backgroundColor: "var(--hr-surface)",
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-text)",
-              }}
+              className="hr-select h-7 px-2 text-xs"
             >
               <option value="solid">Solid</option>
               <option value="dashed">Putus-putus</option>
@@ -269,8 +290,8 @@ export function PdfInkToolbar({
           )}
 
           {(state.tool === "highlighter" || state.tool === "shape") && (
-            <div className="flex items-center gap-1">
-              <span style={{ color: "var(--hr-text-faint)" }}>Opasitas</span>
+            <div className="flex items-center gap-1.5">
+              <span style={{ color: "var(--hr-text-muted)" }}>Opasitas</span>
               <input
                 type="range"
                 min={0.15}
@@ -278,7 +299,7 @@ export function PdfInkToolbar({
                 step={0.05}
                 value={state.opacity}
                 onChange={(e) => onChange({ opacity: Number(e.target.value) })}
-                className="w-14 accent-[var(--hr-accent)]"
+                className="w-14"
               />
             </div>
           )}
@@ -286,17 +307,14 @@ export function PdfInkToolbar({
       )}
 
       {/* Right: Undo / Redo / Clear Page */}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-0.5">
         <button
           type="button"
           disabled={!canUndo}
           onClick={onUndo}
-          title="Undo (Ctrl+Z)"
-          className="rounded border p-1 disabled:opacity-35"
-          style={{
-            backgroundColor: "var(--hr-surface)",
-            borderColor: "var(--hr-border)",
-          }}
+          title="Urungkan (Ctrl+Z)"
+          className="hr-icon-btn disabled:opacity-35"
+          style={{ width: 28, height: 28 }}
         >
           <Undo2 className="h-3.5 w-3.5" />
         </button>
@@ -304,27 +322,21 @@ export function PdfInkToolbar({
           type="button"
           disabled={!canRedo}
           onClick={onRedo}
-          title="Redo (Ctrl+Y)"
-          className="rounded border p-1 disabled:opacity-35"
-          style={{
-            backgroundColor: "var(--hr-surface)",
-            borderColor: "var(--hr-border)",
-          }}
+          title="Ulangi (Ctrl+Y)"
+          className="hr-icon-btn disabled:opacity-35"
+          style={{ width: 28, height: 28 }}
         >
           <Redo2 className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           onClick={onClearPage}
-          title="Bersihkan Tinta Halaman Ini"
-          className="flex items-center gap-1 rounded border px-1.5 py-0.5"
-          style={{
-            backgroundColor: "var(--hr-surface)",
-            borderColor: "var(--hr-border)",
-            color: "var(--hr-red)",
-          }}
+          title="Bersihkan tinta halaman ini"
+          className="hr-btn-ghost"
+          data-danger="true"
+          style={{ height: 28 }}
         >
-          <Trash2 className="h-3 w-3" />
+          <Trash2 className="h-3.5 w-3.5" />
           <span className="hidden lg:inline">Bersihkan</span>
         </button>
       </div>

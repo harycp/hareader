@@ -83,7 +83,6 @@ export function SelectionPopover({
 
   const palette = HIGHLIGHT_PALETTES[style];
 
-  // Single-flight guard preventing duplicate note inserts on rapid double-clicks
   const runOnce = async (fn: () => Promise<void> | void) => {
     if (submittingRef.current) return;
     submittingRef.current = true;
@@ -96,10 +95,9 @@ export function SelectionPopover({
     }
   };
 
-  // Auto-flip & viewport clamp so popover never clips outside window bounds
   const pos = useMemo(() => {
-    const estW = 312;
-    const estH = 92;
+    const estW = 330;
+    const estH = 100;
     const centerX = anchor.rect.left + anchor.rect.width / 2;
     const left = Math.max(
       12,
@@ -107,7 +105,7 @@ export function SelectionPopover({
     );
     const preferTop = anchor.rect.top - estH - 10;
     const top =
-      preferTop >= 44
+      preferTop >= 48
         ? preferTop
         : Math.min(window.innerHeight - estH - 12, anchor.rect.bottom + 10);
     return { left, top };
@@ -126,18 +124,15 @@ export function SelectionPopover({
       ref={popoverRef}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-50 w-[312px] rounded-md border p-2 shadow-2xl"
+      className="hr-popover fixed z-50 w-[330px] p-2.5"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
-        backgroundColor: "var(--hr-elevated)",
-        borderColor: "var(--hr-border)",
-        boxShadow: "var(--hr-shadow)",
       }}
     >
       {/* Row 1: Style switcher + Color Swatches + Custom Color Picker */}
       <div
-        className="flex items-center justify-between gap-2 pb-2 border-b"
+        className="flex items-center justify-between gap-2 border-b pb-2"
         style={{ borderColor: "var(--hr-border-subtle)" }}
       >
         <div className="flex items-center gap-0.5">
@@ -153,13 +148,9 @@ export function SelectionPopover({
                   setStyle(opt.id);
                   setCustomHex(HIGHLIGHT_PALETTES[opt.id][0]);
                 }}
-                className="flex h-6 w-6 items-center justify-center rounded transition-colors disabled:opacity-50"
-                style={{
-                  backgroundColor: active
-                    ? "var(--hr-selected)"
-                    : "transparent",
-                  color: active ? "var(--hr-accent)" : "var(--hr-text-muted)",
-                }}
+                className="hr-icon-btn disabled:opacity-50"
+                data-active={active}
+                style={{ width: 28, height: 28 }}
               >
                 {opt.icon}
               </button>
@@ -167,34 +158,36 @@ export function SelectionPopover({
           })}
         </div>
 
-        <div className="flex items-center gap-1">
-          {palette.map((hex) => (
-            <button
-              key={hex}
-              type="button"
-              disabled={submitting}
-              title={`Sorot (${hex})`}
-              onClick={() => {
-                setCustomHex(hex);
-                void runOnce(() => onHighlight(style, hex));
-              }}
-              className="h-4.5 w-4.5 rounded-full border transition-transform hover:scale-110 disabled:opacity-50"
-              style={{
-                backgroundColor: hex,
-                borderColor:
-                  customHex.toLowerCase() === hex.toLowerCase()
-                    ? "var(--hr-accent)"
-                    : "rgba(128,128,128,0.45)",
-              }}
-            />
-          ))}
+        <div className="flex items-center gap-1.5">
+          {palette.map((hex) => {
+            const active = customHex.toLowerCase() === hex.toLowerCase();
+            return (
+              <button
+                key={hex}
+                type="button"
+                disabled={submitting}
+                title={`Sorot (${hex})`}
+                onClick={() => {
+                  setCustomHex(hex);
+                  void runOnce(() => onHighlight(style, hex));
+                }}
+                className="h-4.5 w-4.5 rounded-full transition-transform hover:scale-110 disabled:opacity-50"
+                style={{
+                  backgroundColor: hex,
+                  boxShadow: active
+                    ? "0 0 0 2px var(--hr-elevated), 0 0 0 3.5px var(--hr-text)"
+                    : "inset 0 0 0 1px rgba(128,128,128,0.35)",
+                }}
+              />
+            );
+          })}
           <label
-            title="Pilih Warna Kustom"
-            className="flex h-4.5 w-4.5 cursor-pointer items-center justify-center overflow-hidden rounded-full border text-[9px] font-bold"
+            title="Pilih warna kustom"
+            className="flex h-4.5 w-4.5 cursor-pointer items-center justify-center overflow-hidden rounded-full"
             style={{
-              borderColor: "var(--hr-border)",
               background:
-                "conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #a855f7, #ef4444)",
+                "conic-gradient(#d9777b, #d9b36c, #8fb583, #6e92b5, #b494c4, #d9777b)",
+              boxShadow: "inset 0 0 0 1px rgba(128,128,128,0.35)",
             }}
           >
             <input
@@ -212,26 +205,24 @@ export function SelectionPopover({
       </div>
 
       {/* Row 2: Quick Actions */}
-      <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px]">
+      <div className="mt-2 flex items-center justify-between gap-1">
         <button
           type="button"
           disabled={submitting}
           onClick={() => void runOnce(() => onAddNote(style, customHex))}
-          className="flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors hover:opacity-90 disabled:opacity-50"
-          style={{
-            backgroundColor: "var(--hr-selected)",
-            color: "var(--hr-accent)",
-          }}
+          className="hr-pill-btn disabled:opacity-50"
+          data-active="true"
+          style={{ height: 30, padding: "0 12px", fontSize: 12 }}
         >
           <MessageSquarePlus className="h-3.5 w-3.5" />
-          <span>{submitting ? "Menyimpan..." : "Catatan"}</span>
+          <span>{submitting ? "Menyimpan…" : "Catatan"}</span>
         </button>
 
         <button
           type="button"
           onClick={() => onCopy(anchor.text)}
-          title="Salin Teks"
-          className="flex items-center gap-1 rounded px-1.5 py-1 hover:opacity-80"
+          title="Salin teks"
+          className="hr-btn-ghost"
           style={{ color: "var(--hr-text)" }}
         >
           <Copy className="h-3.5 w-3.5" />
@@ -241,8 +232,8 @@ export function SelectionPopover({
         <button
           type="button"
           onClick={() => onQuoteCard(anchor.text)}
-          title="Buat Kartu Kutipan"
-          className="flex items-center gap-1 rounded px-1.5 py-1 hover:opacity-80"
+          title="Buat kartu kutipan"
+          className="hr-btn-ghost"
           style={{ color: "var(--hr-text)" }}
         >
           <ImageIcon className="h-3.5 w-3.5" />
@@ -253,9 +244,9 @@ export function SelectionPopover({
           <button
             type="button"
             onClick={() => onSearchInBook(anchor.text)}
-            title="Cari di Buku"
-            className="rounded p-1 hover:opacity-80"
-            style={{ color: "var(--hr-text-muted)" }}
+            title="Cari di buku"
+            className="hr-icon-btn"
+            style={{ width: 30, height: 30 }}
           >
             <Search className="h-3.5 w-3.5" />
           </button>
@@ -264,9 +255,9 @@ export function SelectionPopover({
         <button
           type="button"
           onClick={() => onSearchWeb(anchor.text)}
-          title="Cari di Web"
-          className="rounded p-1 hover:opacity-80"
-          style={{ color: "var(--hr-text-muted)" }}
+          title="Cari di web"
+          className="hr-icon-btn"
+          style={{ width: 30, height: 30 }}
         >
           <Globe className="h-3.5 w-3.5" />
         </button>

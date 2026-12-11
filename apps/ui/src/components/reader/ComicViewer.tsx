@@ -87,7 +87,6 @@ export function ComicViewer({
     [currentPage, layout, onChangePage, startFromEven, totalPages],
   );
 
-  // Manga RTL & double-spread aware keyboard stepping
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -117,7 +116,7 @@ export function ComicViewer({
     fitMode === "width"
       ? { width: "100%", maxWidth: "1080px", height: "auto" }
       : fitMode === "height"
-        ? { maxHeight: "calc(100vh - 156px)", maxWidth: "100%" }
+        ? { maxHeight: "calc(100vh - 168px)", maxWidth: "100%" }
         : {
             maxHeight: `${Math.round(zoomPct * 0.84)}vh`,
             maxWidth: `${zoomPct}%`,
@@ -127,7 +126,7 @@ export function ComicViewer({
     fitMode === "width"
       ? { width: "49%", height: "auto" }
       : fitMode === "height"
-        ? { maxHeight: "calc(100vh - 156px)", maxWidth: "49%" }
+        ? { maxHeight: "calc(100vh - 168px)", maxWidth: "49%" }
         : {
             maxHeight: `${Math.round(zoomPct * 0.84)}vh`,
             maxWidth: "49%",
@@ -136,71 +135,57 @@ export function ComicViewer({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
-        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3 text-xs"
+        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-4 text-xs"
         style={{
           backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
+          borderColor: "var(--hr-border-subtle)",
         }}
       >
-        <div className="flex items-center gap-1">
-          {(
-            [
-              {
-                id: "single",
-                label: "Single",
-                icon: <FileText className="h-3.5 w-3.5" />,
-              },
-              {
-                id: "double",
-                label: "Spread",
-                icon: <Columns2 className="h-3.5 w-3.5" />,
-              },
-              {
-                id: "webtoon",
-                label: "Webtoon",
-                icon: <ScrollText className="h-3.5 w-3.5" />,
-              },
-            ] as { id: ComicLayout; label: string; icon: React.ReactNode }[]
-          ).map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => setLayout(mode.id)}
-              className="flex items-center gap-1 rounded px-2 py-1 text-[11px]"
-              style={{
-                backgroundColor:
-                  layout === mode.id ? "var(--hr-selected)" : "transparent",
-                color:
-                  layout === mode.id
-                    ? "var(--hr-accent)"
-                    : "var(--hr-text-muted)",
-              }}
-            >
-              {mode.icon}
-              <span>{mode.label}</span>
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          <div className="hr-segment">
+            {(
+              [
+                {
+                  id: "single",
+                  label: "Tunggal",
+                  icon: <FileText className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: "double",
+                  label: "Dua halaman",
+                  icon: <Columns2 className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: "webtoon",
+                  label: "Gulir",
+                  icon: <ScrollText className="h-3.5 w-3.5" />,
+                },
+              ] as { id: ComicLayout; label: string; icon: React.ReactNode }[]
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setLayout(mode.id)}
+                className="hr-segment-btn"
+                data-active={layout === mode.id}
+                style={{ height: 26 }}
+              >
+                {mode.icon}
+                <span>{mode.label}</span>
+              </button>
+            ))}
+          </div>
 
           {layout === "double" && (
             <button
               type="button"
               onClick={() => setStartFromEven((v) => !v)}
-              title="Mulai spread dari halaman genap (sampul tampil sendiri)"
-              className="ml-1 flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
-              style={{
-                backgroundColor: startFromEven
-                  ? "var(--hr-selected)"
-                  : "transparent",
-                borderColor: startFromEven
-                  ? "var(--hr-accent)"
-                  : "var(--hr-border)",
-                color: startFromEven
-                  ? "var(--hr-accent)"
-                  : "var(--hr-text-muted)",
-              }}
+              title="Mulai dari halaman genap (sampul tampil sendiri)"
+              className="hr-btn-ghost"
+              data-active={startFromEven}
             >
-              <BookOpen className="h-3 w-3" />
-              <span>Sampul Solo</span>
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>Sampul solo</span>
             </button>
           )}
 
@@ -208,18 +193,12 @@ export function ComicViewer({
             <button
               type="button"
               onClick={() => setMangaRtl((v) => !v)}
-              title="Mode Manga (Baca Kanan ke Kiri)"
-              className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
-              style={{
-                backgroundColor: mangaRtl
-                  ? "var(--hr-selected)"
-                  : "transparent",
-                borderColor: mangaRtl ? "var(--hr-accent)" : "var(--hr-border)",
-                color: mangaRtl ? "var(--hr-accent)" : "var(--hr-text-muted)",
-              }}
+              title="Arah baca kanan ke kiri (Manga)"
+              className="hr-btn-ghost"
+              data-active={mangaRtl}
             >
-              <ArrowLeftRight className="h-3 w-3" />
-              <span>{mangaRtl ? "RTL Manga" : "LTR"}</span>
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              <span>{mangaRtl ? "Kanan → Kiri" : "Kiri → Kanan"}</span>
             </button>
           )}
         </div>
@@ -228,41 +207,23 @@ export function ComicViewer({
           <button
             type="button"
             onClick={() => setFitMode("height")}
-            title="Fit Tinggi Layar"
-            className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
-            style={{
-              backgroundColor:
-                fitMode === "height" ? "var(--hr-selected)" : "transparent",
-              borderColor:
-                fitMode === "height" ? "var(--hr-accent)" : "var(--hr-border)",
-              color:
-                fitMode === "height"
-                  ? "var(--hr-accent)"
-                  : "var(--hr-text-muted)",
-            }}
+            title="Sesuai tinggi layar"
+            className="hr-btn-ghost"
+            data-active={fitMode === "height"}
           >
-            <Maximize2 className="h-3 w-3" />
-            <span>Fit Tinggi</span>
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span>Tinggi</span>
           </button>
 
           <button
             type="button"
             onClick={() => setFitMode("width")}
-            title="Fit Lebar Layar"
-            className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
-            style={{
-              backgroundColor:
-                fitMode === "width" ? "var(--hr-selected)" : "transparent",
-              borderColor:
-                fitMode === "width" ? "var(--hr-accent)" : "var(--hr-border)",
-              color:
-                fitMode === "width"
-                  ? "var(--hr-accent)"
-                  : "var(--hr-text-muted)",
-            }}
+            title="Sesuai lebar layar"
+            className="hr-btn-ghost"
+            data-active={fitMode === "width"}
           >
-            <MoveHorizontal className="h-3 w-3" />
-            <span>Fit Lebar</span>
+            <MoveHorizontal className="h-3.5 w-3.5" />
+            <span>Lebar</span>
           </button>
 
           <button
@@ -271,17 +232,17 @@ export function ComicViewer({
               setFitMode("custom");
               setZoomPct((z) => Math.max(40, z - 15));
             }}
-            className="rounded border p-1"
-            style={{ borderColor: "var(--hr-border)" }}
+            className="hr-icon-btn"
+            style={{ width: 28, height: 28 }}
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="font-mono-hr w-11 text-center text-[11px]">
+          <span className="w-11 text-center text-xs tabular-nums">
             {fitMode === "custom"
               ? `${zoomPct}%`
               : fitMode === "width"
-                ? "W"
-                : "H"}
+                ? "Lebar"
+                : "Tinggi"}
           </span>
           <button
             type="button"
@@ -289,17 +250,17 @@ export function ComicViewer({
               setFitMode("custom");
               setZoomPct((z) => Math.min(220, z + 15));
             }}
-            className="rounded border p-1"
-            style={{ borderColor: "var(--hr-border)" }}
+            className="hr-icon-btn"
+            style={{ width: 28, height: 28 }}
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-4">
+      <div className="flex-1 overflow-auto p-5">
         {layout === "webtoon" ? (
-          <div className="mx-auto flex max-w-4xl flex-col items-center gap-2">
+          <div className="mx-auto flex max-w-4xl flex-col items-center gap-3">
             {Array.from({ length: totalPages }, (_, idx) => (
               <img
                 key={idx}
@@ -311,13 +272,13 @@ export function ComicViewer({
                   width: fitMode === "custom" ? `${zoomPct}%` : "100%",
                   maxWidth: "100%",
                 }}
-                className="rounded border shadow-sm"
+                className="rounded-lg shadow-md"
               />
             ))}
           </div>
         ) : layout === "double" ? (
           <div
-            className={`flex min-h-full items-center justify-center gap-2 ${
+            className={`flex min-h-full items-center justify-center gap-3 ${
               mangaRtl ? "flex-row-reverse" : "flex-row"
             }`}
           >
@@ -331,7 +292,7 @@ export function ComicViewer({
                   stepPage(isFirst ? -1 : 1);
                 }}
                 style={spreadImgStyle}
-                className="cursor-pointer rounded border object-contain shadow"
+                className="cursor-pointer rounded-lg object-contain shadow-lg"
               />
             ))}
           </div>
@@ -346,7 +307,7 @@ export function ComicViewer({
                 stepPage(clickedLeft ? (mangaRtl ? 1 : -1) : mangaRtl ? -1 : 1);
               }}
               style={singleImgStyle}
-              className="cursor-pointer rounded border object-contain shadow"
+              className="cursor-pointer rounded-lg object-contain shadow-lg"
             />
           </div>
         )}

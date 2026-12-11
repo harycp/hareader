@@ -390,7 +390,7 @@ export const useHareadStore = create<HareadState>((set, get) => ({
       if (imported.length > 0) {
         await get().refreshLibrary();
         set({
-          statusMessage: `${imported.length} buku berhasil diimpor ke LocalVault.`,
+          statusMessage: `${imported.length} buku berhasil diimpor ke perpustakaan.`,
           activeTabId: "library",
         });
       }
@@ -409,7 +409,7 @@ export const useHareadStore = create<HareadState>((set, get) => ({
       if (imported.length > 0) {
         await get().refreshLibrary();
         set({
-          statusMessage: `${imported.length} buku berhasil diimpor ke LocalVault.`,
+          statusMessage: `${imported.length} buku berhasil diimpor ke perpustakaan.`,
         });
       }
     } catch (err) {
@@ -547,20 +547,20 @@ export const useHareadStore = create<HareadState>((set, get) => ({
     await get().closeBookTab(bookId);
     await deleteBook(bookId, false);
     await get().refreshLibrary();
-    set({ statusMessage: "Buku dipindahkan ke Trash." });
+    set({ statusMessage: "Buku dipindahkan ke Sampah." });
   },
 
   restoreFromTrash: async (bookId) => {
     await restoreBook(bookId);
     await get().refreshLibrary();
-    set({ statusMessage: "Buku berhasil dipulihkan dari Trash." });
+    set({ statusMessage: "Buku berhasil dipulihkan dari Sampah." });
   },
 
   deletePermanently: async (bookId) => {
     await get().closeBookTab(bookId);
     await deleteBook(bookId, true);
     await get().refreshLibrary();
-    set({ statusMessage: "Buku dihapus permanen dari LocalVault." });
+    set({ statusMessage: "Buku dihapus permanen dari perpustakaan." });
   },
 
   addShelf: async (name) => {

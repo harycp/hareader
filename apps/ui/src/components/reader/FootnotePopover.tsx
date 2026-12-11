@@ -40,58 +40,54 @@ export function FootnotePopover({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-50 w-[340px] max-w-[92vw] rounded-md border shadow-2xl"
+      className="hr-popover fixed z-50 w-[348px] max-w-[92vw] overflow-hidden"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
-        backgroundColor: "var(--hr-elevated)",
-        borderColor: "var(--hr-border)",
-        boxShadow: "var(--hr-shadow)",
       }}
     >
       <div
-        className="flex items-center justify-between border-b px-3 py-1.5 text-[11px]"
+        className="flex items-center justify-between border-b px-3.5 py-2.5 text-xs"
         style={{ borderColor: "var(--hr-border-subtle)" }}
       >
-        <span className="font-semibold" style={{ color: "var(--hr-accent)" }}>
+        <span className="font-semibold" style={{ color: "var(--hr-text)" }}>
           Catatan Kaki {footnote.label}
         </span>
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => void navigator.clipboard.writeText(footnote.plainText)}
-            title="Salin Catatan Kaki"
-            className="rounded p-1 hover:opacity-80"
-            style={{ color: "var(--hr-text-muted)" }}
+            onClick={() =>
+              void navigator.clipboard.writeText(footnote.plainText)
+            }
+            title="Salin catatan kaki"
+            className="hr-icon-btn"
+            style={{ width: 28, height: 28 }}
           >
-            <Copy className="h-3 w-3" />
+            <Copy className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onJumpToSource}
-            title="Lompat ke Sumber Catatan"
-            className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] hover:opacity-80"
-            style={{
-              backgroundColor: "var(--hr-selected)",
-              color: "var(--hr-accent)",
-            }}
+            title="Lompat ke sumber catatan"
+            className="hr-btn-ghost"
+            style={{ height: 28, padding: "0 10px" }}
           >
             <span>Lompat</span>
-            <ArrowUpRight className="h-3 w-3" />
+            <ArrowUpRight className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 hover:opacity-80"
-            style={{ color: "var(--hr-text-muted)" }}
+            className="hr-icon-btn"
+            style={{ width: 28, height: 28 }}
           >
-            <X className="h-3 w-3" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
       <div
-        className="hr-reader-prose max-h-56 overflow-y-auto px-3 py-2.5 text-xs leading-relaxed"
+        className="hr-reader-prose max-h-56 overflow-y-auto px-4 py-3 text-[13px] leading-relaxed"
         dangerouslySetInnerHTML={{ __html: footnote.html }}
       />
     </div>

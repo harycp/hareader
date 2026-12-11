@@ -78,7 +78,8 @@ haread/
 │   ├── desktop/                            # Tauri v2 host (62 IPC commands, BookSessionPool, haread:// range protocol, auto-snapshot)
 │   └── ui/                                 # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
 └── docs/
-    └── INFRASTRUCTURE_SETUP.md             # Free-tier deployment & credentials setup guide
+    ├── INFRASTRUCTURE_SETUP.md             # Free-tier deployment & credentials setup guide
+    └── QUIET_IVORY_DESIGN_SYSTEM.md        # Canonical 'Quiet Ivory' UI design system specification
 ```
 
 ### Crate Dependency Boundaries
@@ -220,7 +221,9 @@ Every new IPC command requires synchronized updates in **all three places**:
 
 ---
 
-## 7. Visual Design System, Bookshelf UX & Frontend State Laws (`apps/ui`)
+## 7. Visual Design System (**Quiet Ivory**), Bookshelf UX & Frontend State Laws (`apps/ui`)
+
+> **Canonical Specification**: Read [`docs/QUIET_IVORY_DESIGN_SYSTEM.md`](docs/QUIET_IVORY_DESIGN_SYSTEM.md) before designing or modifying any UI component, menu, popover, drawer, or reader screen.
 
 ### 7.1 Visual Craftsmanship & Anti-Synthetic UI Law (Mandatory)
 

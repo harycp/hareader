@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  FastForward,
-  Pause,
-  Play,
-  Rewind,
-  RotateCcw,
-  X,
-} from "lucide-react";
+import { FastForward, Pause, Play, Rewind, RotateCcw, X } from "lucide-react";
 import type { RsvpToken } from "../../lib/readingAids";
 
 interface RsvpOverlayProps {
@@ -24,7 +17,9 @@ export function RsvpOverlay({
 }: RsvpOverlayProps) {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [wpm, setWpm] = useState(Math.max(100, Math.min(1200, initialWpm || 320)));
+  const [wpm, setWpm] = useState(
+    Math.max(100, Math.min(1200, initialWpm || 320)),
+  );
   const timerRef = useRef<number | null>(null);
 
   const current = tokens[index] ?? null;
@@ -124,60 +119,45 @@ export function RsvpOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 backdrop-blur-md"
-      style={{ backgroundColor: "rgba(14, 16, 22, 0.90)" }}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6"
+      style={{ backgroundColor: "rgba(0, 0, 0, 0.72)" }}
     >
-      <div
-        className="w-full max-w-2xl rounded-lg border p-6 shadow-2xl"
-        style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
-        }}
-      >
+      <div className="hr-popover w-full max-w-2xl p-6">
         {/* Top Bar */}
-        <div className="flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold">Mode Baca Cepat RSVP</span>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="text-[15px] font-semibold">Baca Cepat</span>
             <span
-              className="font-mono-hr rounded px-1.5 py-0.5 text-[10px]"
+              className="rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums"
               style={{
                 backgroundColor: "var(--hr-selected)",
-                color: "var(--hr-accent)",
+                color: "var(--hr-text)",
               }}
             >
-              {wpm} WPM
+              {wpm} KPM
             </span>
           </div>
           <button
             type="button"
             onClick={() => onClose(current?.blockIndex ?? null)}
-            className="flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border)",
-              color: "var(--hr-text-muted)",
-            }}
+            className="hr-pill-btn"
           >
             <X className="h-3.5 w-3.5" />
-            <span>Tutup & Sinkronkan</span>
+            <span>Tutup &amp; sinkronkan</span>
           </button>
         </div>
 
         {/* ORP Focal Reticle Display */}
         <div
-          className="relative my-6 flex h-36 items-center justify-center rounded-md border"
-          style={{
-            backgroundColor: "var(--hr-bg)",
-            borderColor: "var(--hr-border)",
-          }}
+          className="relative my-6 flex h-38 items-center justify-center rounded-2xl"
+          style={{ backgroundColor: "var(--hr-bg)" }}
         >
-          {/* Top & bottom focal notch */}
           <div
-            className="absolute top-2 left-1/2 h-3 w-0.5 -translate-x-1/2"
+            className="absolute top-2.5 left-1/2 h-3 w-0.5 -translate-x-1/2 rounded-full"
             style={{ backgroundColor: "var(--hr-red)" }}
           />
           <div
-            className="absolute bottom-2 left-1/2 h-3 w-0.5 -translate-x-1/2"
+            className="absolute bottom-2.5 left-1/2 h-3 w-0.5 -translate-x-1/2 rounded-full"
             style={{ backgroundColor: "var(--hr-red)" }}
           />
 
@@ -193,10 +173,7 @@ export function RsvpOverlay({
               >
                 {wordParts.left}
               </span>
-              <span
-                className="font-bold"
-                style={{ color: "var(--hr-red)" }}
-              >
+              <span className="font-bold" style={{ color: "var(--hr-red)" }}>
                 {wordParts.focal}
               </span>
               <span
@@ -210,17 +187,17 @@ export function RsvpOverlay({
         </div>
 
         {/* Scrubber */}
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <input
             type="range"
             min={0}
             max={Math.max(0, tokens.length - 1)}
             value={index}
             onChange={(e) => setIndex(Number(e.target.value))}
-            className="w-full accent-[var(--hr-accent)]"
+            className="w-full"
           />
           <div
-            className="font-mono-hr flex items-center justify-between text-[11px]"
+            className="flex items-center justify-between text-xs tabular-nums"
             style={{ color: "var(--hr-text-muted)" }}
           >
             <span>
@@ -228,8 +205,8 @@ export function RsvpOverlay({
             </span>
             <span>
               {remainingMin < 1
-                ? "< 1 mnt tersisa"
-                : `~${remainingMin.toFixed(1)} mnt tersisa di bab ini`}
+                ? "Kurang dari 1 menit tersisa"
+                : `Sekitar ${remainingMin.toFixed(1)} menit tersisa`}
             </span>
           </div>
         </div>
@@ -240,36 +217,26 @@ export function RsvpOverlay({
             <button
               type="button"
               onClick={() => setIndex(0)}
-              title="Ulang Bab"
-              className="rounded border p-2"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-              }}
+              title="Ulang bab"
+              className="hr-icon-btn"
+              style={{ width: 36, height: 36 }}
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={jumpPrevSentence}
-              title="Kalimat Sebelumnya"
-              className="rounded border p-2"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-              }}
+              title="Kalimat sebelumnya"
+              className="hr-icon-btn"
+              style={{ width: 36, height: 36 }}
             >
-              <Rewind className="h-3.5 w-3.5" />
+              <Rewind className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={() => setPlaying((p) => !p)}
-              className="flex items-center gap-1.5 rounded border px-4 py-2 text-xs font-semibold"
-              style={{
-                backgroundColor: "var(--hr-selected)",
-                borderColor: "var(--hr-accent)",
-                color: "var(--hr-accent)",
-              }}
+              className="hr-btn-primary"
+              style={{ height: 38 }}
             >
               {playing ? (
                 <>
@@ -286,19 +253,16 @@ export function RsvpOverlay({
             <button
               type="button"
               onClick={jumpNextSentence}
-              title="Kalimat Berikutnya"
-              className="rounded border p-2"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                borderColor: "var(--hr-border)",
-              }}
+              title="Kalimat berikutnya"
+              className="hr-icon-btn"
+              style={{ width: 36, height: 36 }}
             >
-              <FastForward className="h-3.5 w-3.5" />
+              <FastForward className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <span style={{ color: "var(--hr-text-muted)" }}>Kecepatan:</span>
+          <div className="flex items-center gap-2.5 text-xs">
+            <span style={{ color: "var(--hr-text-muted)" }}>Kecepatan</span>
             <input
               type="range"
               min={100}
@@ -310,9 +274,9 @@ export function RsvpOverlay({
                 setWpm(v);
                 onChangeWpm(v);
               }}
-              className="w-36 accent-[var(--hr-accent)]"
+              className="w-36"
             />
-            <span className="font-mono-hr w-16 text-right">{wpm} wpm</span>
+            <span className="w-16 text-right tabular-nums">{wpm} KPM</span>
           </div>
         </div>
       </div>

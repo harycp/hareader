@@ -387,11 +387,11 @@ function PdfPageSurface({
           onAutoActivatePen?.();
         }
       }}
-      className="relative shrink-0 overflow-hidden rounded border bg-white shadow-lg"
+      className="relative shrink-0 overflow-hidden rounded-lg border bg-white shadow-lg"
       style={{
         width: `${renderedSize.width}px`,
         height: `${renderedSize.height}px`,
-        borderColor: "var(--hr-border)",
+        borderColor: "var(--hr-border-subtle)",
       }}
     >
       {shouldRender ? (
@@ -452,7 +452,7 @@ function PdfPageSurface({
                       top: `${hl.badgePos.top}px`,
                       backgroundColor: "var(--hr-elevated)",
                       borderColor: hl.note.color_hex,
-                      color: "var(--hr-accent)",
+                      color: "var(--hr-text)",
                     }}
                   >
                     <MessageSquare className="h-2.5 w-2.5" />
@@ -806,71 +806,56 @@ export function PdfCanvasViewer({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
-        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3 text-xs"
+        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-4 text-xs"
         style={{
           backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
+          borderColor: "var(--hr-border-subtle)",
         }}
       >
-        <div className="flex items-center gap-1">
-          {(
-            [
-              {
-                id: "single",
-                label: "Single",
-                icon: <FileText className="h-3.5 w-3.5" />,
-              },
-              {
-                id: "double",
-                label: "Spread",
-                icon: <Columns2 className="h-3.5 w-3.5" />,
-              },
-              {
-                id: "scroll",
-                label: "Scroll",
-                icon: <ScrollText className="h-3.5 w-3.5" />,
-              },
-            ] as { id: PdfLayoutMode; label: string; icon: React.ReactNode }[]
-          ).map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => setLayoutMode(mode.id)}
-              className="flex items-center gap-1 rounded px-2 py-1 text-[11px]"
-              style={{
-                backgroundColor:
-                  layoutMode === mode.id ? "var(--hr-selected)" : "transparent",
-                color:
-                  layoutMode === mode.id
-                    ? "var(--hr-accent)"
-                    : "var(--hr-text-muted)",
-              }}
-            >
-              {mode.icon}
-              <span>{mode.label}</span>
-            </button>
-          ))}
+        <div className="flex items-center gap-1.5">
+          <div className="hr-segment">
+            {(
+              [
+                {
+                  id: "single",
+                  label: "Tunggal",
+                  icon: <FileText className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: "double",
+                  label: "Dua halaman",
+                  icon: <Columns2 className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: "scroll",
+                  label: "Gulir",
+                  icon: <ScrollText className="h-3.5 w-3.5" />,
+                },
+              ] as { id: PdfLayoutMode; label: string; icon: React.ReactNode }[]
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setLayoutMode(mode.id)}
+                className="hr-segment-btn"
+                data-active={layoutMode === mode.id}
+              >
+                {mode.icon}
+                <span>{mode.label}</span>
+              </button>
+            ))}
+          </div>
 
           {layoutMode === "double" && (
             <button
               type="button"
               onClick={() => setStartFromEven((v) => !v)}
               title="Mulai spread dari halaman genap (halaman 1 tampil sendiri)"
-              className="ml-1 flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
-              style={{
-                backgroundColor: startFromEven
-                  ? "var(--hr-selected)"
-                  : "transparent",
-                borderColor: startFromEven
-                  ? "var(--hr-accent)"
-                  : "var(--hr-border)",
-                color: startFromEven
-                  ? "var(--hr-accent)"
-                  : "var(--hr-text-muted)",
-              }}
+              className="hr-btn-ghost"
+              data-active={startFromEven}
             >
-              <BookOpen className="h-3 w-3" />
-              <span>Sampul Solo</span>
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>Sampul solo</span>
             </button>
           )}
 
@@ -890,108 +875,84 @@ export function PdfCanvasViewer({
                 return next;
               });
             }}
-            title="Mode Anotasi Tinta & Bentuk Vektor (Tersedia untuk semua PDF)"
-            className="ml-1.5 flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
-            style={{
-              backgroundColor: inkToolbarOpen
-                ? "var(--hr-selected)"
-                : "transparent",
-              borderColor: inkToolbarOpen
-                ? "var(--hr-accent)"
-                : "var(--hr-border)",
-              color: inkToolbarOpen
-                ? "var(--hr-accent)"
-                : "var(--hr-text-muted)",
-            }}
+            title="Mode Anotasi Tinta & Bentuk Vektor"
+            className="hr-btn-ghost"
+            data-active={inkToolbarOpen}
           >
-            <PenTool className="h-3 w-3" />
+            <PenTool className="h-3.5 w-3.5" />
             <span>Tinta PDF</span>
           </button>
 
-          <span
-            className="ml-2 hidden text-[11px] xl:inline"
-            style={{ color: "var(--hr-text-faint)" }}
-          >
-            {rendering ? "Rendering..." : ""}
-          </span>
+          {rendering && (
+            <span
+              className="ml-1 hidden text-[11px] xl:inline"
+              style={{ color: "var(--hr-text-faint)" }}
+            >
+              Memuat…
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => setZoomMode("fit-width")}
-            className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
-            style={{
-              backgroundColor:
-                zoomMode === "fit-width" ? "var(--hr-selected)" : "transparent",
-              borderColor:
-                zoomMode === "fit-width"
-                  ? "var(--hr-accent)"
-                  : "var(--hr-border)",
-              color:
-                zoomMode === "fit-width"
-                  ? "var(--hr-accent)"
-                  : "var(--hr-text-muted)",
-            }}
+            className="hr-btn-ghost"
+            data-active={zoomMode === "fit-width"}
           >
-            <MoveHorizontal className="h-3 w-3" />
-            <span>Fit Lebar</span>
+            <MoveHorizontal className="h-3.5 w-3.5" />
+            <span>Fit lebar</span>
           </button>
 
           <button
             type="button"
             onClick={() => setZoomMode("fit-page")}
-            className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
-            style={{
-              backgroundColor:
-                zoomMode === "fit-page" ? "var(--hr-selected)" : "transparent",
-              borderColor:
-                zoomMode === "fit-page"
-                  ? "var(--hr-accent)"
-                  : "var(--hr-border)",
-              color:
-                zoomMode === "fit-page"
-                  ? "var(--hr-accent)"
-                  : "var(--hr-text-muted)",
-            }}
+            className="hr-btn-ghost"
+            data-active={zoomMode === "fit-page"}
           >
-            <Maximize2 className="h-3 w-3" />
-            <span>Fit Halaman</span>
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span>Fit halaman</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setZoomMode("custom");
-              setCustomScale(
-                Math.max(0.5, Number((effectiveScale - 0.15).toFixed(2))),
-              );
-            }}
-            className="rounded border p-1"
-            style={{ borderColor: "var(--hr-border)" }}
-          >
-            <ZoomOut className="h-3.5 w-3.5" />
-          </button>
-          <span className="font-mono-hr w-12 text-center text-[11px]">
-            {Math.round(effectiveScale * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setZoomMode("custom");
-              setCustomScale(
-                Math.min(3.0, Number((effectiveScale + 0.15).toFixed(2))),
-              );
-            }}
-            className="rounded border p-1"
-            style={{ borderColor: "var(--hr-border)" }}
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-          </button>
+          <div className="ml-1 flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setZoomMode("custom");
+                setCustomScale(
+                  Math.max(0.5, Number((effectiveScale - 0.15).toFixed(2))),
+                );
+              }}
+              title="Perkecil"
+              className="hr-icon-btn"
+              style={{ width: 30, height: 30 }}
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <span
+              className="w-11 text-center text-[12px] font-medium tabular-nums"
+              style={{ color: "var(--hr-text-muted)" }}
+            >
+              {Math.round(effectiveScale * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setZoomMode("custom");
+                setCustomScale(
+                  Math.min(3.0, Number((effectiveScale + 0.15).toFixed(2))),
+                );
+              }}
+              title="Perbesar"
+              className="hr-icon-btn"
+              style={{ width: 30, height: 30 }}
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* PDF Vector Ink Toolbar */}
       {inkToolbarOpen && (
         <PdfInkToolbar
           state={inkToolState}
@@ -1013,12 +974,8 @@ export function PdfCanvasViewer({
       >
         {error ? (
           <div
-            className="rounded border px-4 py-3 text-xs"
-            style={{
-              backgroundColor: "var(--hr-surface)",
-              borderColor: "var(--hr-red)",
-              color: "var(--hr-red)",
-            }}
+            className="hr-card rounded-2xl px-5 py-4 text-xs"
+            style={{ color: "var(--hr-red)" }}
           >
             {error}
           </div>
