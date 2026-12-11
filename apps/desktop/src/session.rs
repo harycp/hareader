@@ -166,7 +166,8 @@ pub fn import_book_into_vault(storage: &StorageEngine, source_path: &Path) -> Ha
     Ok(book)
 }
 
-/// Opens a book in the pool, updates `last_opened_at`, and returns full reader session state.
+/// Opens a book in the pool, updates `last_opened_at`, and returns full reader session state
+/// with authoritative SQLite `Book` metadata overlaid so internal vault UUID filenames never leak.
 pub fn open_book_session(
     storage: &StorageEngine,
     pool: &BookSessionPool,
@@ -179,9 +180,29 @@ pub fn open_book_session(
         .ok_or_else(|| HareadError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
     let progress = storage.get_reading_progress(book_id)?;
 
+    let mut metadata = doc.metadata().clone();
+    if !book.title.trim().is_empty() {
+        metadata.title.clone_from(&book.title);
+    }
+    if !book.author.trim().is_empty() {
+        metadata.author.clone_from(&book.author);
+    }
+    if book.description.is_some() {
+        metadata.description.clone_from(&book.description);
+    }
+    if book.publisher.is_some() {
+        metadata.publisher.clone_from(&book.publisher);
+    }
+    if book.language.is_some() {
+        metadata.language.clone_from(&book.language);
+    }
+    if book.isbn.is_some() {
+        metadata.isbn.clone_from(&book.isbn);
+    }
+
     Ok(OpenedBookSession {
         book,
-        metadata: doc.metadata().clone(),
+        metadata,
         layout: doc.layout_mode(),
         toc: doc.toc().to_vec(),
         sections: doc.sections().to_vec(),

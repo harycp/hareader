@@ -57,9 +57,9 @@ const BUILTIN_FONTS = [
 ];
 
 const APP_THEMES: { id: AppTheme; label: string; bg: string; fg: string }[] = [
-  { id: "obsidian_dark", label: "Obsidian", bg: "#1e2026", fg: "#dce0e5" },
-  { id: "paper_light", label: "Paper", bg: "#fafafa", fg: "#242529" },
-  { id: "warm_sepia", label: "Sepia", bg: "#f4efe6", fg: "#322a22" },
+  { id: "obsidian_dark", label: "Obsidian", bg: "#18181a", fg: "#ececef" },
+  { id: "paper_light", label: "Paper", bg: "#f6f6f4", fg: "#1c1c1e" },
+  { id: "warm_sepia", label: "Sepia", bg: "#f3ede2", fg: "#2c241d" },
 ];
 
 const WORD_GROUP_PALETTE = [

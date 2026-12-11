@@ -1,6 +1,6 @@
 # AGENTS.md — Engineering & Architecture Guide for `haread`
 
-This document defines the authoritative architecture, Clean Architecture boundaries, invariants, security rules, build commands, and coding conventions for **haread**. Read the relevant sections before modifying any crate, backend vertical slice, UI module, database migration, or IPC boundary.
+This document defines the authoritative architecture, Clean Architecture boundaries, invariants, security rules, visual design laws, build commands, and coding conventions for **haread**. Read the relevant sections before modifying any crate, backend vertical slice, UI module, database migration, or IPC boundary.
 
 ---
 
@@ -19,6 +19,8 @@ This document defines the authoritative architecture, Clean Architecture boundar
 ## 2. Commands & Verification Matrix
 
 Run all Rust commands from the workspace root (`haread/`) and UI commands from `haread/apps/ui/` (or via root `package.json` scripts).
+
+> **Tauri v2 CWD Note**: `tauri.conf.json` `beforeDevCommand` / `beforeBuildCommand` execute with `CWD = haread/apps/` (parent of `apps/desktop`), so they must use `pnpm --dir ui dev` / `pnpm --dir ui build`.
 
 ```bash
 # --- Rust Workspace ---
@@ -73,7 +75,7 @@ haread/
 │   ├── haread-services/                    # Client-side HareadApiClient (ApiEnvelope) & BYO AI OpenAI-compatible presets
 │   └── haread-server/                      # Clean Architecture Axum Gateway API (bin: api)
 ├── apps/
-│   ├── desktop/                            # Tauri v2 host (61 IPC commands, BookSessionPool, haread:// protocol, startup auto-snapshot)
+│   ├── desktop/                            # Tauri v2 host (62 IPC commands, BookSessionPool, haread:// range protocol, auto-snapshot)
 │   └── ui/                                 # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
 └── docs/
     └── INFRASTRUCTURE_SETUP.md             # Free-tier deployment & credentials setup guide
@@ -165,16 +167,27 @@ Every supported format implements `BookDocument: Send + Sync`:
 - **Format Detection** (`detector.rs`): Always inspect file magic bytes first (`%PDF-`, `AT&TFORM`, `ITSF`, `0xDE9A9B89`, `{\rtf`, `Rar!`, `7z`, `BOOKMOBI`/`TEXtREAd`), then fall back to extension for ZIP-container formats (`epub`, `cbz`, `docx`, `xps`, `ofd`, `pptx`, `hdz`) and text formats (`txt`, `md`, `html`, `fb2`).
 - **Two Rendering Paths**:
   1. **Reflowable (`LayoutMode::Reflowable`)**: Rust extracts, normalizes, and sanitizes section XHTML/HTML (`ammonia` preserving inline SVG elements/geometry & `<a href>` chapter links), rewrites relative `src`/`xlink:href`/`<image href>` paths to `<protocol_origin>/book/<book_id>/asset/<path>`, and extracts + scopes linked/inline CSS under `.hr-book-scope` (rewriting CSS `url(...)` fonts/images while keeping `@font-face`). The WebView lays out content via true horizontal CSS multi-column pagination (`single`, `double` with odd-column tail spacer & RTL support), vertical scroll (`scroll`), or `writing-mode: vertical-rl`, tracking precision structural XPath/CFI & chapter byte-weighted progress (`apps/ui/src/lib/readerEngine.ts`).
-  2. **Fixed-Layout (`LayoutMode::Fixed`)**: Comic archives (`cbz`/`cbt`/`cb7` via `sevenz-rust`) stream individual image pages via `/book/<book_id>/page/<index>` (`Single`, `Spread` with Solo Cover & `RTL Manga`, `Webtoon`); PDF streams raw binary via `/book/<book_id>/raw` for high-DPI vector canvas + aligned `TextLayer` (with Adaptive Gap-Bridging) + zoom-invariant PDF highlights (z:1 visual, z:4 note badges) + normalized Vector Ink Canvas (z:10, active on all PDFs, DPR-sharp, Stylus auto-switch, Command-Pattern Undo/Redo).
+  2. **Fixed-Layout (`LayoutMode::Fixed`)**: Comic archives (`cbz`/`cbt`/`cb7` via `sevenz-rust`) stream individual image pages via `/book/<book_id>/page/<index>` (`Single`, `Spread` with Solo Cover & `RTL Manga`, `Webtoon`); PDF streams raw binary via `/book/<book_id>/raw` (with automatic binary IPC `read_book_raw_bytes` fallback) for high-DPI vector canvas + aligned `TextLayer` (with Adaptive Gap-Bridging) + zoom-invariant PDF highlights (z:1 visual, z:4 note badges) + normalized Vector Ink Canvas (z:10, active on all PDFs, DPR-sharp, Stylus auto-switch, Command-Pattern Undo/Redo).
 
-### 5.2 Custom Protocol `haread://` (`apps/desktop/src/protocol.rs` & `session.rs`)
+### 5.2 Custom Protocol `haread://`, Windows WebView2 CSP & Byte-Range Streaming Invariants (`apps/desktop/src/protocol.rs`, `session.rs`, `tauri.conf.json`)
 
-- Replaces full-file `ArrayBuffer` loads and browser `Blob URL` churn with zero-copy streaming directly from open `BookSessionPool` handles in Rust (`http://haread.localhost/...` on Windows WebView2, `haread://localhost/...` on macOS/Linux).
-- Active route namespace:
+- **Windows WebView2 Origin Mapping & CSP Rule**:
+  - On Windows WebView2, Tauri v2 maps `register_uri_scheme_protocol("haread", ...)` to **`http://haread.localhost/...`** (whereas macOS/Linux use `haread://localhost/...`).
+  - Chromium/WebView2 treats `http://haread.localhost` as a **cross-origin host** relative to `http://tauri.localhost` (production) and `http://127.0.0.1:1420` (dev), and `http://localhost:*` in CSP does **NOT** match `http://haread.localhost`.
+  - `apps/desktop/tauri.conf.json` `csp` **MUST** explicitly permit `http://haread.localhost https://haread.localhost haread:` across `default-src`, `img-src`, `style-src`, `font-src`, `media-src`, and `connect-src`, and include `worker-src 'self' blob:` so `pdf.worker.min.mjs` and all cover/font/EPUB-asset streams never fail CSP checks.
+- **CORS Preflight, `HEAD`, & HTTP 206 Partial Content Invariant (`protocol.rs`)**:
+  - Every response from `handle_haread_protocol` **MUST** include `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, `Access-Control-Allow-Headers: Range, Content-Type, Accept, Origin`, `Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges`, and an explicit `Content-Length`.
+  - `OPTIONS` preflight requests must immediately return `204 No Content` with those CORS headers.
+  - `/book/<book_id>/raw` must advertise `Accept-Ranges: bytes`, support `HEAD`, and fulfill `Range: bytes=<start>-<end>` requests with `206 Partial Content` + `Content-Range: bytes start-end/total` using `File::seek` + bounded `Read::take` (never reading an entire multi-hundred-MB file into memory for a small chunk).
+  - `read_book_raw_bytes` (`tauri::ipc::Response` zero-JSON binary IPC) must remain wired as a guaranteed fallback whenever a sandboxed Web Worker cannot reach custom-scheme `fetch`.
+- **Authoritative SQLite Metadata Overlay Invariant (`session.rs`)**:
+  - Because `LocalVault` stores imported book binaries as `<vault>/books/<book_uuid>.<ext>`, opening a format without embedded `/Title` metadata (such as many PDFs or plain text files) from the vault path would fall back to `<book_uuid>` as `file_stem()`.
+  - `open_book_session` **MUST** overlay `book.title`, `book.author`, `book.description`, `book.publisher`, `book.language`, and `book.isbn` from the SQLite `books` record onto `OpenedBookSession.metadata` so internal vault UUIDs never leak to reader tabs or headers.
+- **Active Route Namespace**:
   - `/book/<book_id>/section/<index>` — Normalized, sanitized HTML payload for reflowable chapter
   - `/book/<book_id>/asset/<relative_path>` — Streaming images, fonts, stylesheets
   - `/book/<book_id>/page/<index>?scale=<f32>` — Fixed-layout rendered page image
-  - `/book/<book_id>/raw` — Zero-copy raw PDF stream
+  - `/book/<book_id>/raw` — Byte-range (`200` / `206`) raw PDF stream
   - `/cover/<book_id>` — Local cached cover thumbnail
   - `/font/<file_name>` — Validated user-installed local font stream (`.ttf`, `.otf`, `.woff`, `.woff2`)
 
@@ -199,19 +212,41 @@ When modifying reader highlights, search hits, notes, text replacement rules, se
 
 Every new IPC command requires synchronized updates in **all three places**:
 
-1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **61 commands** covering library, shelves, reading sessions, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, and full vault backup/restore).
+1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **62 commands** covering library, shelves, reading sessions, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, and full vault backup/restore).
    - Validate all user-supplied IDs, queries, and paths before invoking storage/format engines.
-   - Return `Result<T, String>` (mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files).
+   - Return `Result<T, String>` (or `Result<tauri::ipc::Response, String>` for binary streams), mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files.
 2. **Capabilities** in `apps/desktop/capabilities/default.json` if the command requires additional Tauri plugin permissions.
 3. **Typed TypeScript wrapper** in `apps/ui/src/lib/tauri.ts` with a safe browser-preview fallback (`isTauriRuntime()`).
 
 ---
 
-## 7. Frontend UI & State Conventions (`apps/ui`)
+## 7. Visual Design System, Bookshelf UX & Frontend State Laws (`apps/ui`)
+
+### 7.1 Visual Craftsmanship & Anti-Synthetic UI Law (Mandatory)
+
+1. **Zero Blue/Indigo UI Chrome**:
+   - Workspace themes (`obsidian_dark`, `paper_light`, `warm_sepia`) **MUST NEVER** use saturated blue, indigo, or neon accent hues (`#5c78e2`, `#74ade8`, glowing blue borders, blue-tinted slates, or browser-default blue range inputs) anywhere in application chrome, buttons, active tabs, sidebars, or sliders.
+   - All themes use **true neutral carbon/charcoal and warm editorial paper monochrome** so book covers and book typography remain the sole chromatic focal points, allowing comfortable multi-hour reading sessions without eye fatigue:
+     - `obsidian_dark`: True neutral carbon (`--hr-bg: #18181a`, `--hr-surface: #202023`, `--hr-elevated: #28282c`, `--hr-tab-bar: #141416`, `--hr-border: #2e2e33`, `--hr-text: #ececef`, `--hr-text-muted: #9a9aa2`, `--hr-accent: #e4e4e7`, `--hr-accent-fg: #141416`, `--hr-selected: rgba(255, 255, 255, 0.08)`).
+     - `paper_light`: Warm editorial paper (`--hr-bg: #f6f6f4`, `--hr-surface: #eeeeea`, `--hr-elevated: #ffffff`, `--hr-tab-bar: #eaeae5`, `--hr-border: #e1e1db`, `--hr-text: #1c1c1e`, `--hr-text-muted: #68686f`, `--hr-accent: #2c2c30`, `--hr-accent-fg: #ffffff`, `--hr-selected: rgba(0, 0, 0, 0.065)`).
+     - `warm_sepia`: Archival book paper (`--hr-bg: #f3ede2`, `--hr-surface: #eae2d3`, `--hr-elevated: #faf6ee`, `--hr-tab-bar: #e4dbc9`, `--hr-border: #d8cebc`, `--hr-text: #2c241d`, `--hr-text-muted: #6e6052`, `--hr-accent: #4a3b2c`, `--hr-accent-fg: #faf6ee`, `--hr-selected: rgba(74, 59, 44, 0.09)`).
+2. **Cover-First Bookshelf Architecture**:
+   - Never wrap book items in boxy bordered cards with duplicate metadata or rows of tiny clutter icons.
+   - In **Cover Grid** mode (default), the physical book cover (`aspect-[2/3.05]`, crisp `rounded-[4px]`, subtle left book-spine crease + soft realistic elevation shadow, gentle hover lift) sits directly on the `--hr-bg` canvas.
+   - Beneath the cover: clean 1–2 line title + a quiet meta row (`4.3%` / `Baru` / `Selesai` on the left and a single **`•••` context menu trigger** on the right).
+   - Books without an embedded cover image must render an editorial typographic book cover (`EmptyCover`) — never overlapping badges or wireframe boxes — and PDF books without covers must automatically extract and persist a crisp Page 1 JPEG cover thumbnail in the background.
+3. **Human-Centric Chrome (No Developer Debug Jargon)**:
+   - Never expose internal implementation strings (`Local SQLite FTS5`, `Vault: C:\Users\...`, `Tabs: 0`, `(SQLite FTS5)`) in the main header, search bar, or bookshelf footer. Keep diagnostic paths exclusively inside Settings.
+   - Top bar uses a clean unified layout: sidebar toggle + brand wordmark + pill search bar on the left, subtle open-book pills in the middle, and sort/theme/settings + monochrome pill **Impor** button on the right.
+   - Left navigation rail uses generous spacing, rounded-right pill active indicators, collapsible `Rak Buku` section, and bottom-anchored `Statistik Baca`.
+   - Bottom bookshelf bar provides a `Statistik Baca` shortcut on the left, and a **Cover Size Zoom Slider** (`120px`–`220px`), `Total X buku`, status filter (`Semua` / `Belum Dibaca` / `Sedang Dibaca` / `Selesai`), and 3 view-mode toggles (**Cover Grid**, **Detailed Card**, **Compact List**) on the right.
+4. **Single-Active TOC Invariant**:
+   - `TocTree` must highlight **at most one** active `TocNode.id` at any time. For single-spine EPUBs where multiple chapters share `section_index` with `#fragment` anchors, resolve the active node from the last navigated TOC anchor and live viewport heading/anchor position rather than comparing `node.section_index === activeSection` blindly.
+
+### 7.2 State & Performance Conventions
 
 - **Design Tokens (`apps/ui/src/styles/haread-theme.css`)**:
-  - Three built-in workspace themes controlled via `<html data-theme="...">`: `obsidian_dark` (default), `paper_light`, `warm_sepia`, plus 20 curated reading paper presets in `readingAids.ts`.
-  - Always reference `var(--hr-bg)`, `var(--hr-surface)`, `var(--hr-elevated)`, `var(--hr-border)`, `var(--hr-text)`, `var(--hr-text-muted)`, `var(--hr-accent)`, etc. Never hardcode hex colors inside components except for user-customizable highlight/ink/quote-card palettes.
+  - Always reference `var(--hr-bg)`, `var(--hr-surface)`, `var(--hr-elevated)`, `var(--hr-border)`, `var(--hr-text)`, `var(--hr-text-muted)`, `var(--hr-accent)`, `var(--hr-accent-fg)`, etc. Never hardcode hex colors inside components except for user-customizable highlight/ink/quote-card/paper palettes.
 - **Zustand Store (`apps/ui/src/store/useHareadStore.ts`)**:
   - Use granular field selectors in components (e.g., `const books = useHareadStore((s) => s.books);`) to avoid unnecessary re-renders during reading/scrolling.
   - Keep non-UI business logic (parsing, hashing, encryption, SQL queries, stats aggregation, export serialization, `.hdz` packaging, full-book search) in Rust, not in Zustand actions.

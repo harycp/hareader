@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "app.haread.reader",
   "build": {
-    "beforeDevCommand": "pnpm --dir ../ui dev",
+    "beforeDevCommand": "pnpm --dir ui dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "pnpm --dir ../ui build",
+    "beforeBuildCommand": "pnpm --dir ui build",
     "frontendDist": "../ui/dist"
   },
   "app": {
@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' haread:; img-src 'self' haread: data: blob: https://res.cloudinary.com https:; style-src 'self' 'unsafe-inline' haread:; font-src 'self' haread: data:; connect-src 'self' https://api.cloudinary.com https://*.r2.cloudflarestorage.com https://api.groq.com https://generativelanguage.googleapis.com https://openrouter.ai http://127.0.0.1:* http://localhost:*"
+      "csp": "default-src 'self' haread: http://haread.localhost https://haread.localhost; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; img-src 'self' haread: http://haread.localhost https://haread.localhost data: blob: https://res.cloudinary.com https:; style-src 'self' 'unsafe-inline' haread: http://haread.localhost https://haread.localhost; font-src 'self' haread: http://haread.localhost https://haread.localhost data: blob:; media-src 'self' haread: http://haread.localhost https://haread.localhost data: blob:; connect-src 'self' haread: http://haread.localhost https://haread.localhost ipc: http://ipc.localhost https://ipc.localhost https://api.cloudinary.com https://*.r2.cloudflarestorage.com https://api.groq.com https://generativelanguage.googleapis.com https://openrouter.ai http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*"
     }
   },
   "bundle": {

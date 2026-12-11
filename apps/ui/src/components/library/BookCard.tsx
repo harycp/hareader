@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  BookOpen,
   CheckCircle2,
-  FolderPlus,
+  Folder,
+  Heart,
+  MoreHorizontal,
   Package,
   Pin,
   RotateCcw,
-  Star,
   Trash2,
 } from "lucide-react";
 import {
@@ -15,10 +15,12 @@ import {
   type Shelf,
   buildHareadUrl,
 } from "../../lib/tauri";
+import type { LibraryViewMode } from "../../store/useHareadStore";
+import { EmptyCover } from "./EmptyCover";
 
 interface BookCardProps {
   book: Book;
-  viewMode: "grid" | "list";
+  viewMode: LibraryViewMode;
   protocolOrigin: string;
   progress?: ReadingProgress;
   shelves: Shelf[];
@@ -41,6 +43,23 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function stripHtml(input?: string | null): string {
+  if (!input) return "";
+  return input
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+interface MenuEntry {
+  key: string;
+  label: string;
+  icon?: React.ReactNode;
+  danger?: boolean;
+  onSelect: () => void;
+}
+
 export function BookCard({
   book,
   viewMode,
@@ -59,452 +78,351 @@ export function BookCard({
   onAssignShelf,
 }: BookCardProps) {
   const [coverFailed, setCoverFailed] = useState(false);
-  const [shelfMenuOpen, setShelfMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   const coverUrl = book.cover_hash
-    ? buildHareadUrl(protocolOrigin, `cover/${book.id}`)
+    ? buildHareadUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
     : (book.cover_url ?? null);
-  const pct = Math.min(100, Math.max(0, Math.round(progress?.percentage ?? 0)));
-  const isFinished = (progress?.percentage ?? 0) >= 99.5;
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [coverUrl]);
+
+  const rawPct = Math.min(100, Math.max(0, progress?.percentage ?? 0));
+  const isFinished = rawPct >= 99.5;
+  const progressLabel = isTrash
+    ? formatFileSize(book.file_size)
+    : isFinished
+      ? "Selesai"
+      : rawPct > 0
+        ? `${rawPct.toFixed(rawPct < 10 ? 2 : 1)}%`
+        : "Baru";
+
+  const entries: MenuEntry[] = isTrash
+    ? [
+        {
+          key: "restore",
+          label: "Pulihkan",
+          icon: <RotateCcw className="h-4 w-4" />,
+          onSelect: () => onRestore?.(book.id),
+        },
+        {
+          key: "purge",
+          label: "Hapus Permanen",
+          icon: <Trash2 className="h-4 w-4" />,
+          danger: true,
+          onSelect: () => onDeletePermanent?.(book.id),
+        },
+      ]
+    : [
+        {
+          key: "open",
+          label: "Buka",
+          onSelect: () => onOpen(book.id),
+        },
+        {
+          key: "fav",
+          label: book.is_favorite ? "Hapus dari Favorit" : "Tambah ke Favorit",
+          icon: <Heart className="h-4 w-4" />,
+          onSelect: () => onToggleFavorite(book),
+        },
+        {
+          key: "pin",
+          label: book.is_pinned ? "Lepas Sematan" : "Sematkan di Atas",
+          icon: <Pin className="h-4 w-4" />,
+          onSelect: () => onTogglePinned(book),
+        },
+        ...(onToggleFinished
+          ? [
+              {
+                key: "done",
+                label: isFinished ? "Tandai Belum Dibaca" : "Tandai Selesai",
+                icon: <CheckCircle2 className="h-4 w-4" />,
+                onSelect: () => onToggleFinished(book.id, isFinished),
+              },
+            ]
+          : []),
+        ...(onExportHdz
+          ? [
+              {
+                key: "hdz",
+                label: "Ekspor Paket .hdz",
+                icon: <Package className="h-4 w-4" />,
+                onSelect: () => onExportHdz(book.id),
+              },
+            ]
+          : []),
+        ...shelves.map((shelf) => ({
+          key: `shelf-${shelf.id}`,
+          label: `Tambah ke Rak: ${shelf.name}`,
+          icon: <Folder className="h-4 w-4" />,
+          onSelect: () => onAssignShelf(shelf.id, book.id),
+        })),
+        {
+          key: "trash",
+          label: "Pindahkan ke Sampah",
+          icon: <Trash2 className="h-4 w-4" />,
+          danger: true,
+          onSelect: () => onMoveToTrash(book.id),
+        },
+      ];
+
+  const openMenuAt = (
+    clientX: number,
+    clientY: number,
+    anchorRight = false,
+  ) => {
+    const width = 236;
+    const height = entries.length * 34 + 14;
+    let x = anchorRight ? clientX - width : clientX;
+    x = Math.max(8, Math.min(x, window.innerWidth - width - 8));
+    let y = clientY + 6;
+    if (y + height > window.innerHeight - 8) {
+      y = Math.max(8, clientY - height - 6);
+    }
+    setMenu({ x, y });
+  };
+
+  const menuButton = (
+    <button
+      type="button"
+      title="Opsi buku"
+      onClick={(e) => {
+        e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        openMenuAt(r.right, r.bottom, true);
+      }}
+      className="hr-icon-btn !h-7 !w-7 shrink-0"
+    >
+      <MoreHorizontal className="h-[18px] w-[18px]" />
+    </button>
+  );
+
+  const menuLayer = menu && (
+    <>
+      <div
+        className="fixed inset-0 z-40"
+        onClick={() => setMenu(null)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu(null);
+        }}
+      />
+      <div
+        className="hr-menu fixed z-50 w-[236px]"
+        style={{ left: menu.x, top: menu.y }}
+      >
+        {entries.map((entry) => (
+          <button
+            key={entry.key}
+            type="button"
+            data-danger={entry.danger ? "true" : "false"}
+            className="hr-menu-item"
+            onClick={() => {
+              setMenu(null);
+              entry.onSelect();
+            }}
+          >
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center opacity-80">
+              {entry.icon}
+            </span>
+            <span className="truncate">{entry.label}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+
+  const coverNode = (
+    <div className="hr-cover aspect-[2/3.05] w-full">
+      {coverUrl && !coverFailed ? (
+        <img
+          src={coverUrl}
+          alt={book.title}
+          loading="lazy"
+          draggable={false}
+          onError={() => setCoverFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <EmptyCover
+          title={book.title}
+          author={book.author}
+          format={book.format}
+        />
+      )}
+      {book.is_pinned && !isTrash && (
+        <span
+          className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full"
+          style={{ backgroundColor: "rgba(0,0,0,0.55)", color: "#f1f1f1" }}
+        >
+          <Pin className="h-3 w-3" />
+        </span>
+      )}
+    </div>
+  );
+
+  const onContext = (e: React.MouseEvent) => {
+    e.preventDefault();
+    openMenuAt(e.clientX, e.clientY);
+  };
 
   if (viewMode === "list") {
     return (
       <div
-        className="group flex items-center justify-between gap-3 rounded-md border px-3 py-2 transition-colors"
-        style={{
-          backgroundColor: "var(--hr-surface)",
-          borderColor: "var(--hr-border)",
-        }}
+        onContextMenu={onContext}
+        className="group flex items-center gap-4 rounded-lg px-3 py-2 transition-colors hover:bg-[var(--hr-hover)]"
       >
         <button
           type="button"
           disabled={isTrash}
           onClick={() => onOpen(book.id)}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
+          className="flex min-w-0 flex-1 items-center gap-4 text-left disabled:cursor-default"
         >
-          <div
-            className="flex h-11 w-8 shrink-0 items-center justify-center overflow-hidden rounded border text-[9px] font-semibold uppercase"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              borderColor: "var(--hr-border)",
-              color: "var(--hr-accent)",
-            }}
-          >
-            {coverUrl && !coverFailed ? (
-              <img
-                src={coverUrl}
-                alt={book.title}
-                onError={() => setCoverFailed(true)}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              book.format
-            )}
-          </div>
+          <div className="w-9 shrink-0">{coverNode}</div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              {book.is_pinned && (
-                <Pin
-                  className="h-3 w-3 shrink-0"
-                  style={{ color: "var(--hr-amber)" }}
-                />
-              )}
-              <span className="truncate text-xs font-semibold">
-                {book.title}
-              </span>
+            <div className="truncate text-[13.5px] font-medium">
+              {book.title}
             </div>
             <div
-              className="mt-0.5 truncate text-[11px]"
+              className="truncate text-[12px]"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              {book.author || "Unknown Author"} •{" "}
-              <span className="font-mono-hr uppercase">{book.format}</span> •{" "}
-              {formatFileSize(book.file_size)}
+              {book.author || "Penulis tidak diketahui"}
             </div>
           </div>
         </button>
+        <span
+          className="hidden w-14 shrink-0 text-[11px] tracking-wide uppercase sm:block"
+          style={{ color: "var(--hr-text-faint)" }}
+        >
+          {book.format}
+        </span>
+        <span
+          className="hidden w-20 shrink-0 text-right text-[12px] md:block"
+          style={{ color: "var(--hr-text-faint)" }}
+        >
+          {formatFileSize(book.file_size)}
+        </span>
+        <span
+          className="w-16 shrink-0 text-right text-[12px]"
+          style={{ color: "var(--hr-text-muted)" }}
+        >
+          {progressLabel}
+        </span>
+        {menuButton}
+        {menuLayer}
+      </div>
+    );
+  }
 
-        <div className="flex items-center gap-2">
-          {!isTrash && (
-            <div className="hidden w-24 items-center gap-1.5 sm:flex">
-              <div
-                className="h-1.5 flex-1 overflow-hidden rounded-full"
-                style={{ backgroundColor: "var(--hr-bg)" }}
-              >
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${pct}%`,
-                    backgroundColor: isFinished
-                      ? "var(--hr-green)"
-                      : "var(--hr-accent)",
-                  }}
-                />
-              </div>
-              <span
-                className="font-mono-hr w-8 text-right text-[10px]"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                {pct}%
-              </span>
-            </div>
+  if (viewMode === "card") {
+    const desc = stripHtml(book.description);
+    return (
+      <div
+        onContextMenu={onContext}
+        className="flex gap-4 rounded-xl p-3 transition-colors hover:bg-[var(--hr-hover)]"
+      >
+        <button
+          type="button"
+          disabled={isTrash}
+          onClick={() => onOpen(book.id)}
+          className="hr-cover-wrap w-[92px] shrink-0 self-start disabled:cursor-default"
+        >
+          {coverNode}
+        </button>
+        <div className="flex min-w-0 flex-1 flex-col py-0.5">
+          <button
+            type="button"
+            disabled={isTrash}
+            onClick={() => onOpen(book.id)}
+            className="line-clamp-2 text-left text-[14.5px] leading-snug font-semibold disabled:cursor-default"
+            title={book.title}
+          >
+            {book.title}
+          </button>
+          <div
+            className="mt-0.5 truncate text-[12.5px]"
+            style={{ color: "var(--hr-text-muted)" }}
+          >
+            {book.author || "Penulis tidak diketahui"}
+          </div>
+          {desc && (
+            <p
+              className="mt-2 line-clamp-2 text-[12px] leading-relaxed"
+              style={{ color: "var(--hr-text-faint)" }}
+            >
+              {desc}
+            </p>
           )}
-
-          {isTrash ? (
-            <>
-              <button
-                type="button"
-                onClick={() => onRestore?.(book.id)}
-                className="flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
+          <div className="mt-auto flex items-center gap-2 pt-3">
+            <span
+              className="text-[11px] tracking-wide uppercase"
+              style={{ color: "var(--hr-text-faint)" }}
+            >
+              {book.format} · {formatFileSize(book.file_size)}
+            </span>
+            <span
+              className="ml-auto text-[12px]"
+              style={{ color: "var(--hr-text-muted)" }}
+            >
+              {progressLabel}
+            </span>
+          </div>
+          {!isTrash && (
+            <div
+              className="mt-1.5 h-[3px] w-full overflow-hidden rounded-full"
+              style={{ backgroundColor: "var(--hr-border)" }}
+            >
+              <div
+                className="h-full rounded-full"
                 style={{
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-green)",
+                  width: `${rawPct}%`,
+                  backgroundColor: "var(--hr-text-muted)",
                 }}
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>Pulihkan</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onDeletePermanent?.(book.id)}
-                className="flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
-                style={{
-                  borderColor: "var(--hr-border)",
-                  color: "var(--hr-red)",
-                }}
-              >
-                <Trash2 className="h-3 w-3" />
-                <span>Hapus</span>
-              </button>
-            </>
-          ) : (
-            <div className="flex items-center gap-1">
-              {onToggleFinished && (
-                <button
-                  type="button"
-                  onClick={() => onToggleFinished(book.id, isFinished)}
-                  title={
-                    isFinished
-                      ? "Tandai Belum Dibaca"
-                      : "Tandai Selesai Dibaca (100%)"
-                  }
-                  className="rounded p-1"
-                  style={{
-                    color: isFinished
-                      ? "var(--hr-green)"
-                      : "var(--hr-text-faint)",
-                  }}
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-              {onExportHdz && (
-                <button
-                  type="button"
-                  onClick={() => onExportHdz(book.id)}
-                  title="Ekspor Paket Portabel .hdz"
-                  className="rounded p-1"
-                  style={{ color: "var(--hr-text-faint)" }}
-                >
-                  <Package className="h-3.5 w-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onToggleFavorite(book)}
-                title="Favorit"
-                className="rounded p-1"
-                style={{
-                  color: book.is_favorite
-                    ? "var(--hr-amber)"
-                    : "var(--hr-text-faint)",
-                }}
-              >
-                <Star className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onTogglePinned(book)}
-                title="Sematkan"
-                className="rounded p-1"
-                style={{
-                  color: book.is_pinned
-                    ? "var(--hr-accent)"
-                    : "var(--hr-text-faint)",
-                }}
-              >
-                <Pin className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onMoveToTrash(book.id)}
-                title="Pindahkan ke Trash"
-                className="rounded p-1"
-                style={{ color: "var(--hr-text-faint)" }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              />
             </div>
           )}
         </div>
+        <div className="self-start">{menuButton}</div>
+        {menuLayer}
       </div>
     );
   }
 
   return (
     <div
-      className="group relative flex flex-col overflow-hidden rounded-md border transition-colors"
-      style={{
-        backgroundColor: "var(--hr-surface)",
-        borderColor: "var(--hr-border)",
-      }}
+      onContextMenu={onContext}
+      className="hr-cover-wrap flex min-w-0 flex-col"
     >
-      {/* Book Cover Area */}
       <button
         type="button"
         disabled={isTrash}
         onClick={() => onOpen(book.id)}
-        className="relative flex aspect-[2/3] w-full flex-col items-center justify-center overflow-hidden border-b text-center disabled:cursor-default"
-        style={{
-          backgroundColor: "var(--hr-bg)",
-          borderColor: "var(--hr-border-subtle)",
-        }}
+        className="block w-full text-left disabled:cursor-default"
+        title={book.title}
       >
-        {coverUrl && !coverFailed ? (
-          <img
-            src={coverUrl}
-            alt={book.title}
-            onError={() => setCoverFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div className="flex h-full w-full flex-col justify-between p-3 text-left">
-            <span
-              className="font-mono-hr w-fit rounded border px-1.5 py-0.5 text-[9px] uppercase"
-              style={{
-                borderColor: "var(--hr-border)",
-                color: "var(--hr-accent)",
-              }}
-            >
-              {book.format}
-            </span>
-            <div>
-              <BookOpen
-                className="mb-2 h-5 w-5"
-                style={{ color: "var(--hr-text-faint)" }}
-              />
-              <div className="line-clamp-3 text-xs font-semibold leading-snug">
-                {book.title}
-              </div>
-              <div
-                className="mt-1 truncate text-[10px]"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                {book.author || "Unknown Author"}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Format badge overlay */}
+        {coverNode}
+      </button>
+      <div
+        className="mt-3 line-clamp-2 text-[13px] leading-[1.35] font-medium break-words"
+        style={{ minHeight: "2.7em" }}
+        title={book.title}
+      >
+        {book.title}
+      </div>
+      <div className="mt-1.5 flex items-center justify-between gap-1">
         <span
-          className="font-mono-hr absolute top-1.5 left-1.5 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase"
+          className="text-[12px]"
           style={{
-            backgroundColor: "rgba(0,0,0,0.68)",
-            color: "#dce0e5",
+            color: isFinished ? "var(--hr-green)" : "var(--hr-text-muted)",
           }}
         >
-          {book.format}
+          {progressLabel}
         </span>
-
-        {book.is_pinned && (
-          <span
-            className="absolute top-1.5 right-1.5 rounded p-1"
-            style={{
-              backgroundColor: "rgba(0,0,0,0.68)",
-              color: "var(--hr-amber)",
-            }}
-          >
-            <Pin className="h-3 w-3" />
-          </span>
-        )}
-      </button>
-
-      {/* Progress hairline */}
-      {!isTrash && (
-        <div className="h-1 w-full" style={{ backgroundColor: "var(--hr-bg)" }}>
-          <div
-            className="h-full transition-all"
-            style={{
-              width: `${pct}%`,
-              backgroundColor: isFinished
-                ? "var(--hr-green)"
-                : "var(--hr-accent)",
-            }}
-          />
-        </div>
-      )}
-
-      {/* Footer Info & Actions */}
-      <div className="flex flex-1 flex-col justify-between p-2.5">
-        <div>
-          <button
-            type="button"
-            disabled={isTrash}
-            onClick={() => onOpen(book.id)}
-            className="block w-full truncate text-left text-xs font-semibold hover:underline"
-            title={book.title}
-          >
-            {book.title}
-          </button>
-          <div
-            className="mt-0.5 truncate text-[11px]"
-            style={{ color: "var(--hr-text-muted)" }}
-          >
-            {book.author || "Unknown Author"}
-          </div>
-        </div>
-
-        <div className="mt-2 flex items-center justify-between gap-1">
-          <span
-            className="font-mono-hr text-[10px]"
-            style={{
-              color: isFinished ? "var(--hr-green)" : "var(--hr-text-faint)",
-            }}
-          >
-            {isTrash ? formatFileSize(book.file_size) : `${pct}%`}
-          </span>
-
-          {isTrash ? (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onRestore?.(book.id)}
-                title="Pulihkan"
-                className="rounded p-1"
-                style={{ color: "var(--hr-green)" }}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onDeletePermanent?.(book.id)}
-                title="Hapus Permanen"
-                className="rounded p-1"
-                style={{ color: "var(--hr-red)" }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <div className="relative flex items-center gap-0.5">
-              {onToggleFinished && (
-                <button
-                  type="button"
-                  onClick={() => onToggleFinished(book.id, isFinished)}
-                  title={isFinished ? "Tandai Belum Dibaca" : "Tandai Selesai"}
-                  className="rounded p-1"
-                  style={{
-                    color: isFinished
-                      ? "var(--hr-green)"
-                      : "var(--hr-text-faint)",
-                  }}
-                >
-                  <CheckCircle2 className="h-3 w-3" />
-                </button>
-              )}
-              {onExportHdz && (
-                <button
-                  type="button"
-                  onClick={() => onExportHdz(book.id)}
-                  title="Ekspor .hdz"
-                  className="rounded p-1"
-                  style={{ color: "var(--hr-text-faint)" }}
-                >
-                  <Package className="h-3 w-3" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onToggleFavorite(book)}
-                title="Favorit"
-                className="rounded p-1"
-                style={{
-                  color: book.is_favorite
-                    ? "var(--hr-amber)"
-                    : "var(--hr-text-faint)",
-                }}
-              >
-                <Star className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onTogglePinned(book)}
-                title="Sematkan"
-                className="rounded p-1"
-                style={{
-                  color: book.is_pinned
-                    ? "var(--hr-accent)"
-                    : "var(--hr-text-faint)",
-                }}
-              >
-                <Pin className="h-3 w-3" />
-              </button>
-              {shelves.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShelfMenuOpen((v) => !v)}
-                  title="Masukkan ke Rak"
-                  className="rounded p-1"
-                  style={{ color: "var(--hr-text-faint)" }}
-                >
-                  <FolderPlus className="h-3 w-3" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onMoveToTrash(book.id)}
-                title="Pindahkan ke Trash"
-                className="rounded p-1"
-                style={{ color: "var(--hr-text-faint)" }}
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
-
-              {shelfMenuOpen && (
-                <div
-                  className="absolute right-0 bottom-7 z-30 w-40 rounded border p-1 shadow-lg"
-                  style={{
-                    backgroundColor: "var(--hr-elevated)",
-                    borderColor: "var(--hr-border)",
-                  }}
-                >
-                  <div
-                    className="px-2 py-1 text-[10px] font-semibold uppercase"
-                    style={{ color: "var(--hr-text-faint)" }}
-                  >
-                    Tambahkan ke Rak
-                  </div>
-                  {shelves.map((shelf) => (
-                    <button
-                      key={shelf.id}
-                      type="button"
-                      onClick={() => {
-                        onAssignShelf(shelf.id, book.id);
-                        setShelfMenuOpen(false);
-                      }}
-                      className="block w-full truncate rounded px-2 py-1 text-left text-xs hover:opacity-80"
-                      style={{ color: "var(--hr-text)" }}
-                    >
-                      # {shelf.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        {menuButton}
       </div>
+      {menuLayer}
     </div>
   );
 }

@@ -922,7 +922,7 @@ export function SettingsPanel({
               rows={5}
               value={appCssDraft}
               onChange={(e) => setAppCssDraft(e.target.value)}
-              placeholder=":root { --hr-accent: #74ade8; }"
+              placeholder=":root { --hr-accent: #d9b36c; }"
               className="font-mono-hr w-full rounded border p-2 text-[11px] outline-none"
               style={{
                 backgroundColor: "var(--hr-bg)",

@@ -12,7 +12,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { loadPdfDocument, renderPdfCoverDataUrl } from "../../lib/pdfCoverGenerator";
 import {
   applyAdaptiveTextLayerGapBridging,
   capturePdfHighlightRange,
@@ -23,7 +23,6 @@ import {
   type Note,
   type PdfHighlightRange,
   type TocNode,
-  buildHareadUrl,
   saveBookCover,
 } from "../../lib/tauri";
 import { PdfInkLayer, type PdfInkLayerHandle } from "./PdfInkLayer";
@@ -32,8 +31,6 @@ import {
   PdfInkToolbar,
   type PdfInkToolState,
 } from "./PdfInkToolbar";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type PdfLayoutMode = "single" | "double" | "scroll";
 type PdfZoomMode = "fit-width" | "fit-page" | "custom";
@@ -629,18 +626,19 @@ export function PdfCanvasViewer({
 
   useEffect(() => {
     let cancelled = false;
+    let loadedTask: { destroy: () => Promise<void> } | null = null;
     setError(null);
     setPdfDoc(null);
 
-    const url = buildHareadUrl(protocolOrigin, `book/${bookId}/raw`);
-    const task = pdfjsLib.getDocument({ url });
-
-    task.promise
-      .then(async (doc) => {
+    void (async () => {
+      try {
+        const loaded = await loadPdfDocument(bookId, protocolOrigin);
         if (cancelled) {
-          void task.destroy();
+          void loaded.task.destroy().catch(() => undefined);
           return;
         }
+        loadedTask = loaded.task;
+        const doc = loaded.doc;
         setPdfDoc(doc);
         onTotalPagesLoaded?.(doc.numPages);
 
@@ -652,26 +650,11 @@ export function PdfCanvasViewer({
 
           if (!hasCover && !coverAttemptedRef.current.has(bookId)) {
             coverAttemptedRef.current.add(bookId);
-            const thumbScale = Math.min(0.55, 320 / Math.max(vp1.width, 1));
-            const thumbVp = page1.getViewport({ scale: thumbScale });
-            const offscreen = document.createElement("canvas");
-            offscreen.width = Math.max(1, Math.floor(thumbVp.width));
-            offscreen.height = Math.max(1, Math.floor(thumbVp.height));
-            const ctx = offscreen.getContext("2d");
-            if (ctx) {
-              ctx.fillStyle = "#ffffff";
-              ctx.fillRect(0, 0, offscreen.width, offscreen.height);
-              await page1.render({
-                canvasContext: ctx,
-                viewport: thumbVp,
-                canvas: offscreen,
-              }).promise;
-              if (!cancelled) {
-                const dataUrl = offscreen.toDataURL("image/jpeg", 0.82);
-                const hash = await saveBookCover(bookId, dataUrl);
-                if (hash && !cancelled) {
-                  onCoverSaved?.(hash);
-                }
+            const dataUrl = await renderPdfCoverDataUrl(doc);
+            if (dataUrl && !cancelled) {
+              const hash = await saveBookCover(bookId, dataUrl);
+              if (hash && !cancelled) {
+                onCoverSaved?.(hash);
               }
             }
           }
@@ -693,16 +676,17 @@ export function PdfCanvasViewer({
         } catch {
           // Optional outline
         }
-      })
-      .catch((err: unknown) => {
+      } catch (err: unknown) {
         if (!cancelled) {
-          setError(`Gagal merender PDF: ${String(err)}`);
+          const msg = err instanceof Error ? err.message : String(err);
+          setError(`Gagal membuka PDF: ${msg}`);
         }
-      });
+      }
+    })();
 
     return () => {
       cancelled = true;
-      void task.destroy();
+      if (loadedTask) void loadedTask.destroy().catch(() => undefined);
     };
   }, [
     bookId,

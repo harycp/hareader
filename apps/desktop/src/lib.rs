@@ -22,7 +22,8 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::session::{
     BookSessionPool, OpenedBookSession, default_protocol_origin, import_book_into_vault,
-    load_rewritten_section, open_book_session, save_book_cover_from_data_url, search_open_book,
+    load_rewritten_section, open_book_session, resolve_book_vault_path,
+    save_book_cover_from_data_url, search_open_book,
 };
 
 pub struct AppState {
@@ -165,6 +166,21 @@ fn open_book(state: State<'_, AppState>, book_id: String) -> Result<OpenedBookSe
 #[tauri::command]
 fn close_book(state: State<'_, AppState>, book_id: String) {
     state.pool.remove(&book_id);
+}
+
+#[tauri::command]
+async fn read_book_raw_bytes(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let storage = Arc::clone(&state.storage);
+    let bytes = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let path = resolve_book_vault_path(&storage, &book_id).map_err(|e| e.to_string())?;
+        fs::read(&path).map_err(|e| format!("Gagal membaca berkas buku: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Task baca berkas gagal: {e}"))??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -869,7 +885,7 @@ async fn export_full_backup(
         .dialog()
         .file()
         .set_title("Ekspor Backup Lengkap Vault haread")
-        .set_file_name(&format!("haread-backup-{stamp}.zip"))
+        .set_file_name(format!("haread-backup-{stamp}.zip"))
         .add_filter("Backup Archive", &["zip"])
         .blocking_save_file();
 
@@ -974,6 +990,7 @@ pub fn run() {
             pick_and_import_books,
             open_book,
             close_book,
+            read_book_raw_bytes,
             get_book_section,
             search_in_book,
             save_book_cover,

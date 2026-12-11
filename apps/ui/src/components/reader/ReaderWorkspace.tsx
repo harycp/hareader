@@ -96,7 +96,7 @@ import {
   SelectionPopover,
   type SelectionPopoverAnchor,
 } from "./SelectionPopover";
-import { TocTree, filterTocTree } from "./TocTree";
+import { TocTree, collectSectionTocNodes, filterTocTree } from "./TocTree";
 import { TypographyInspector } from "./TypographyInspector";
 
 interface ReaderWorkspaceProps {
@@ -1741,9 +1741,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     }
   }, [isPaginated]);
 
+  const [activeTocId, setActiveTocId] = useState<string | null>(null);
+  const [liveTocId, setLiveTocId] = useState<string | null>(null);
+
   const handleSelectTocNode = useCallback(
     (node: TocNode) => {
       if (typeof node.section_index !== "number") return;
+      setActiveTocId(node.id);
+      setLiveTocId(node.id);
       const { fragment } = splitHrefFragment(node.href);
       goToSection(node.section_index, {
         pageGoal: "start",
@@ -1958,6 +1963,64 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     () => filterTocTree(effectiveToc, tocFilter),
     [effectiveToc, tocFilter],
   );
+
+  const sectionTocCandidates = useMemo(
+    () => collectSectionTocNodes(effectiveToc, currentSection),
+    [effectiveToc, currentSection],
+  );
+
+  // Single-spine books map many chapters to one section through #fragment anchors.
+  // Track which anchor the reader has actually reached so only one entry is active.
+  useEffect(() => {
+    if (!isReflowable || sectionTocCandidates.length < 2) {
+      setLiveTocId(null);
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      const prose = proseRef.current;
+      const scroller = scrollerRef.current;
+      if (!prose || !scroller) return;
+      const sRect = scroller.getBoundingClientRect();
+      let picked: string = sectionTocCandidates[0].id;
+      for (let i = 1; i < sectionTocCandidates.length; i += 1) {
+        const cand = sectionTocCandidates[i];
+        const { fragment } = splitHrefFragment(cand.href);
+        if (!fragment) continue;
+        let el: Element | null = null;
+        try {
+          el = prose.querySelector(`#${CSS.escape(fragment)}`);
+        } catch {
+          el = null;
+        }
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const passed = isPaginated
+          ? rect.left < sRect.left + scroller.clientWidth - 2
+          : rect.top <= sRect.top + 96;
+        if (!passed) break;
+        picked = cand.id;
+      }
+      setLiveTocId(picked);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [
+    currentPage,
+    scrollRatio,
+    currentSection,
+    sectionPayload,
+    sectionTocCandidates,
+    isPaginated,
+    isReflowable,
+  ]);
+
+  const activeTocNodeId = useMemo(() => {
+    if (sectionTocCandidates.length === 0) return null;
+    if (sectionTocCandidates.length === 1) return sectionTocCandidates[0].id;
+    const ids = new Set(sectionTocCandidates.map((n) => n.id));
+    if (liveTocId && ids.has(liveTocId)) return liveTocId;
+    if (activeTocId && ids.has(activeTocId)) return activeTocId;
+    return sectionTocCandidates[0].id;
+  }, [sectionTocCandidates, liveTocId, activeTocId]);
 
   const scopedCssText = useMemo(() => {
     const sheets = sectionPayload?.scoped_css;
@@ -2323,7 +2386,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   ) : (
                     <TocTree
                       nodes={filteredToc}
-                      activeSection={currentSection}
+                      activeNodeId={activeTocNodeId}
                       onSelectNode={handleSelectTocNode}
                     />
                   )}

@@ -961,3 +961,9 @@ export async function pickAndRestoreFullBackup(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   return invoke<boolean>("pick_and_restore_full_backup");
 }
+
+export async function readBookRawBytes(bookId: string): Promise<Uint8Array> {
+  const data = await invoke<ArrayBuffer | number[]>("read_book_raw_bytes", { bookId });
+  return new Uint8Array(data);
+}
+

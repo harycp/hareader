@@ -39,6 +39,33 @@ import {
   toggleBookPinned,
 } from "../lib/tauri";
 
+export type LibraryViewMode = "grid" | "card" | "list";
+export type LibrarySort = "added" | "opened" | "title" | "author" | "progress";
+export type LibraryStatusFilter = "all" | "unread" | "reading" | "finished";
+
+const VIEW_KEY = "haread.library.viewMode";
+const COVER_KEY = "haread.library.coverSize";
+
+function readStoredViewMode(): LibraryViewMode {
+  try {
+    const v = localStorage.getItem(VIEW_KEY);
+    if (v === "grid" || v === "card" || v === "list") return v;
+  } catch {
+    /* ignore */
+  }
+  return "grid";
+}
+
+function readStoredCoverSize(): number {
+  try {
+    const n = Number(localStorage.getItem(COVER_KEY));
+    if (Number.isFinite(n) && n >= 110 && n <= 230) return n;
+  } catch {
+    /* ignore */
+  }
+  return 150;
+}
+
 export type NavSection =
   | "all"
   | "recent"
@@ -71,7 +98,10 @@ interface HareadState {
   activeNav: NavSection;
   activeShelfId: string | null;
   sidebarOpen: boolean;
-  viewMode: "grid" | "list";
+  viewMode: LibraryViewMode;
+  coverSize: number;
+  sortBy: LibrarySort;
+  statusFilter: LibraryStatusFilter;
   commandPaletteOpen: boolean;
   searchQuery: string;
   appInfo: AppInfo | null;
@@ -96,7 +126,10 @@ interface HareadState {
   setActiveNav: (nav: NavSection) => void;
   selectShelf: (shelfId: string | null) => Promise<void>;
   toggleSidebar: () => void;
-  setViewMode: (mode: "grid" | "list") => void;
+  setViewMode: (mode: LibraryViewMode) => void;
+  setCoverSize: (size: number) => void;
+  setSortBy: (sort: LibrarySort) => void;
+  setStatusFilter: (f: LibraryStatusFilter) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSearchQuery: (q: string) => Promise<void>;
   setActiveTab: (tabId: string) => void;
@@ -162,7 +195,10 @@ export const useHareadStore = create<HareadState>((set, get) => ({
   activeNav: "all",
   activeShelfId: null,
   sidebarOpen: true,
-  viewMode: "grid",
+  viewMode: readStoredViewMode(),
+  coverSize: readStoredCoverSize(),
+  sortBy: "added",
+  statusFilter: "all",
   commandPaletteOpen: false,
   searchQuery: "",
   appInfo: null,
@@ -260,7 +296,25 @@ export const useHareadStore = create<HareadState>((set, get) => ({
   },
 
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
-  setViewMode: (viewMode) => set({ viewMode }),
+  setViewMode: (viewMode) => {
+    try {
+      localStorage.setItem(VIEW_KEY, viewMode);
+    } catch {
+      /* ignore */
+    }
+    set({ viewMode });
+  },
+  setCoverSize: (size) => {
+    const coverSize = Math.max(110, Math.min(230, Math.round(size)));
+    try {
+      localStorage.setItem(COVER_KEY, String(coverSize));
+    } catch {
+      /* ignore */
+    }
+    set({ coverSize });
+  },
+  setSortBy: (sortBy) => set({ sortBy }),
+  setStatusFilter: (statusFilter) => set({ statusFilter }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setActiveTab: (activeTabId) => set({ activeTabId }),
 

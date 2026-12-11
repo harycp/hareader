@@ -180,7 +180,7 @@ export function ReadingRulerOverlay({
           style={{
             left: `${slitLeft}px`,
             width: `${slitWidth}px`,
-            borderColor: "rgba(116, 173, 232, 0.35)",
+            borderColor: "rgba(217, 160, 70, 0.4)",
           }}
         />
         {/* Right dimming veil */}
@@ -222,7 +222,7 @@ export function ReadingRulerOverlay({
         style={{
           top: `${slitTop}px`,
           height: `${slitHeight}px`,
-          borderColor: "rgba(116, 173, 232, 0.35)",
+          borderColor: "rgba(217, 160, 70, 0.4)",
         }}
       />
       {/* Bottom dimming veil */}

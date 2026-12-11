@@ -35,8 +35,8 @@ export const PAPER_PRESET_THEMES: PaperPresetTheme[] = [
   {
     id: "obsidian",
     name: "Obsidian",
-    bg: "#1e2026",
-    fg: "#dce0e5",
+    bg: "#18181a",
+    fg: "#ececef",
     isDark: true,
   },
   {

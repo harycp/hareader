@@ -60,7 +60,7 @@ const COLOR_FILTER_SWATCHES = [
   "#E2D9F3",
   "#E5C07B",
   "#2EFF2E",
-  "#74ADE8",
+  "#C9A15A",
   "#E06C75",
 ];
 

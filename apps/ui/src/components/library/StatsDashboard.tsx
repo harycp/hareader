@@ -35,9 +35,9 @@ const RANGE_PRESETS = [
 
 const HEATMAP_COLORS = [
   "var(--hr-bg)",
-  "rgba(116, 173, 232, 0.25)",
-  "rgba(116, 173, 232, 0.48)",
-  "rgba(116, 173, 232, 0.74)",
+  "rgba(160, 160, 168, 0.25)",
+  "rgba(160, 160, 168, 0.48)",
+  "rgba(160, 160, 168, 0.78)",
   "var(--hr-accent)",
 ];
 
