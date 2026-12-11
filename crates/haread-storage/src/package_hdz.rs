@@ -1,24 +1,44 @@
 //! Portable `.hdz` (`haread` Book Archive) export and transactional import.
 //!
 //! Unlike legacy packages that omit bookmarks, PDF ink, reading progress, reading time,
-//! and per-book style overrides, `.hdz` bundles the complete book knowledge graph cleanly.
+//! vocabulary words, and per-book style overrides, `.hdz` bundles the complete book
+//! knowledge graph cleanly and imports atomically inside a single SQLite transaction.
 
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use chrono::Utc;
 use haread_models::{
-    Book, BookFormat, BookStyleOverride, Bookmark, HareadError, HareadResult, ImportReport,
-    LayoutMode, Note, NoteFilter, PdfInkPage, ReadingProgress, ReadingSession,
+    Book, BookFormat, BookStyleOverride, Bookmark, HareadError, HareadResult, HdzInspectReport,
+    ImportReport, LayoutMode, Note, NoteFilter, PdfInkPage, ReadingProgress, ReadingSession,
+    VocabWord,
 };
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-use crate::StorageEngine;
+use crate::{StorageEngine, parse_dt};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HdzConflictPolicy {
+    #[default]
+    Merge,
+    Skip,
+}
+
+impl HdzConflictPolicy {
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "skip" => Self::Skip,
+            _ => Self::Merge,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HdzManifest {
@@ -31,8 +51,46 @@ pub struct HdzManifest {
 }
 
 impl StorageEngine {
+    /// Lists non-deleted vocabulary words for a book (used by `.hdz` export).
+    pub fn list_vocab_words_for_book(&self, book_id: &str) -> HareadResult<Vec<VocabWord>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, book_id, user_id, word, sentence, definition, chapter_title, \
+                        created_at, updated_at, deleted_at \
+                 FROM vocab_words WHERE book_id = ?1 AND deleted_at IS NULL \
+                 ORDER BY created_at ASC",
+            )
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![book_id], |row| {
+                let created: String = row.get(7)?;
+                let updated: String = row.get(8)?;
+                let deleted: Option<String> = row.get(9)?;
+                Ok(VocabWord {
+                    id: row.get(0)?,
+                    book_id: row.get(1)?,
+                    user_id: row.get(2)?,
+                    word: row.get(3)?,
+                    sentence: row.get(4)?,
+                    definition: row.get(5)?,
+                    chapter_title: row.get(6)?,
+                    created_at: parse_dt(created),
+                    updated_at: parse_dt(updated),
+                    deleted_at: deleted.map(parse_dt),
+                })
+            })
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
     /// Exports a book together with its cover, notes, highlights, PDF ink, bookmarks,
-    /// reading progress, reading sessions, and per-book style overrides into a `.hdz` archive.
+    /// vocabulary words, reading progress, reading sessions, and per-book style overrides
+    /// into a portable `.hdz` archive.
     pub fn export_book_hdz(&self, book_id: &str, dest_path: &Path) -> HareadResult<()> {
         let book = self
             .get_book(book_id)?
@@ -89,6 +147,7 @@ impl StorageEngine {
         })?;
         let ink_pages = self.list_pdf_ink_pages_for_book(book_id)?;
         let bookmarks = self.list_bookmarks(Some(book_id))?;
+        let vocab_words = self.list_vocab_words_for_book(book_id)?;
         let progress = self.get_reading_progress(book_id)?;
         let sessions = self.list_reading_sessions_for_book(book_id)?;
         let style_override = self.get_book_style_override(book_id)?;
@@ -110,6 +169,7 @@ impl StorageEngine {
         write_zip_json(&mut zip, "notes.json", &notes, options)?;
         write_zip_json(&mut zip, "ink_pages.json", &ink_pages, options)?;
         write_zip_json(&mut zip, "bookmarks.json", &bookmarks, options)?;
+        write_zip_json(&mut zip, "vocab.json", &vocab_words, options)?;
         if let Some(ref p) = progress {
             write_zip_json(&mut zip, "progress.json", p, options)?;
         }
@@ -136,25 +196,59 @@ impl StorageEngine {
         Ok(())
     }
 
-    /// Pre-validates and imports a `.hdz` archive. If a book with the same MD5 already exists,
-    /// merges all non-duplicate notes, ink pages, bookmarks, sessions, and style overrides onto it.
-    pub fn import_book_hdz(&self, source_path: &Path) -> HareadResult<ImportReport> {
+    /// Pre-flight inspects a `.hdz` archive (validating safety & checking MD5 collision)
+    /// without mutating SQLite or vault files.
+    pub fn inspect_book_hdz(&self, source_path: &Path) -> HareadResult<HdzInspectReport> {
         let file = File::open(source_path)?;
         let mut archive = ZipArchive::new(file)
             .map_err(|e| HareadError::ParseError(format!("Arsip .hdz tidak valid: {e}")))?;
 
-        // 1. Pre-validate all entries for path traversal and JSON integrity BEFORE any DB write.
-        for i in 0..archive.len() {
-            let entry = archive
-                .by_index(i)
-                .map_err(|e| HareadError::ParseError(e.to_string()))?;
-            let name = entry.name();
-            if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
-                return Err(HareadError::Unauthorized(format!(
-                    "Entri arsip .hdz tidak aman: {name}"
-                )));
-            }
-        }
+        validate_hdz_entries(&mut archive)?;
+
+        let manifest: HdzManifest = read_zip_json(&mut archive, "manifest.json")?;
+        let notes: Vec<Note> =
+            read_zip_json_optional(&mut archive, "notes.json")?.unwrap_or_default();
+        let bookmarks: Vec<Bookmark> =
+            read_zip_json_optional(&mut archive, "bookmarks.json")?.unwrap_or_default();
+        let vocab: Vec<VocabWord> =
+            read_zip_json_optional(&mut archive, "vocab.json")?.unwrap_or_default();
+
+        let existing = self.find_book_by_md5(&manifest.book.md5)?;
+
+        Ok(HdzInspectReport {
+            source_path: source_path.to_string_lossy().to_string(),
+            book_title: manifest.book.title,
+            book_author: manifest.book.author,
+            md5: manifest.book.md5,
+            existing_book_id: existing.as_ref().map(|b| b.id.clone()),
+            existing_book_title: existing.map(|b| b.title),
+            notes_count: notes.len(),
+            bookmarks_count: bookmarks.len(),
+            vocab_count: vocab.len(),
+        })
+    }
+
+    /// Pre-validates and imports a `.hdz` archive with default `Merge` policy.
+    pub fn import_book_hdz(&self, source_path: &Path) -> HareadResult<ImportReport> {
+        self.import_book_hdz_with_policy(source_path, HdzConflictPolicy::Merge)
+    }
+
+    /// Pre-validates and imports a `.hdz` archive atomically inside a **single SQLite transaction**.
+    /// - If `policy == HdzConflictPolicy::Skip` and a book with the same MD5 already exists,
+    ///   returns `skipped_book = true` without mutating anything.
+    /// - If any SQLite write fails partway through, rolls back the entire transaction and
+    ///   cleans up any newly written vault book/cover files cleanly.
+    pub fn import_book_hdz_with_policy(
+        &self,
+        source_path: &Path,
+        policy: HdzConflictPolicy,
+    ) -> HareadResult<ImportReport> {
+        let file = File::open(source_path)?;
+        let mut archive = ZipArchive::new(file)
+            .map_err(|e| HareadError::ParseError(format!("Arsip .hdz tidak valid: {e}")))?;
+
+        // 1. Pre-validate all entries for path traversal and JSON integrity BEFORE any DB/FS write.
+        validate_hdz_entries(&mut archive)?;
 
         let manifest: HdzManifest = read_zip_json(&mut archive, "manifest.json")?;
         let notes: Vec<Note> =
@@ -163,6 +257,8 @@ impl StorageEngine {
             read_zip_json_optional(&mut archive, "ink_pages.json")?.unwrap_or_default();
         let bookmarks: Vec<Bookmark> =
             read_zip_json_optional(&mut archive, "bookmarks.json")?.unwrap_or_default();
+        let vocab_words: Vec<VocabWord> =
+            read_zip_json_optional(&mut archive, "vocab.json")?.unwrap_or_default();
         let progress: Option<ReadingProgress> =
             read_zip_json_optional(&mut archive, "progress.json")?;
         let sessions: Vec<ReadingSession> =
@@ -183,9 +279,22 @@ impl StorageEngine {
             None => None,
         };
 
-        // 2. Match existing book by MD5 or create new book inside LocalVault
-        let target_book_id = if let Some(existing) = self.find_book_by_md5(&manifest.book.md5)? {
-            existing.id
+        // 2. Check existing book by MD5 and honor conflict policy
+        let existing_book = self.find_book_by_md5(&manifest.book.md5)?;
+        if let Some(ref existing) = existing_book
+            && policy == HdzConflictPolicy::Skip
+        {
+            return Ok(ImportReport {
+                book_id: Some(existing.id.clone()),
+                skipped_book: true,
+                ..Default::default()
+            });
+        }
+
+        // Prepare new vault files BEFORE starting DB transaction; track for rollback cleanup
+        let mut created_vault_files: Vec<PathBuf> = Vec::new();
+        let new_book_opt: Option<Book> = if existing_book.is_some() {
+            None
         } else {
             let mut new_book = manifest.book.clone();
             new_book.id = Uuid::new_v4().to_string();
@@ -216,78 +325,437 @@ impl StorageEngine {
                 .vault()
                 .import_book_file(&new_book.id, ext, &temp_book)?;
             let _ = fs::remove_file(&temp_book);
+            created_vault_files.push(vault_book_path.clone());
             new_book.local_path = Some(vault_book_path.to_string_lossy().to_string());
             new_book.file_size = i64::try_from(book_bytes.len()).unwrap_or(0);
 
-            if let Some((cext, cbytes)) = cover_bytes_with_ext {
-                let _ = self.vault().save_cover_bytes(&new_book.id, &cext, &cbytes);
+            if let Some((cext, cbytes)) = cover_bytes_with_ext
+                && let Ok(cpath) = self.vault().save_cover_bytes(&new_book.id, &cext, &cbytes)
+            {
+                created_vault_files.push(cpath);
             }
-
-            self.upsert_book(&new_book)?;
-            new_book.id
+            Some(new_book)
         };
 
-        // 3. Import notes, ink pages, bookmarks, progress, sessions, and style override
-        let mut report = ImportReport {
-            book_id: Some(target_book_id.clone()),
-            ..Default::default()
+        let target_book_id = match (&existing_book, &new_book_opt) {
+            (Some(ex), _) => ex.id.clone(),
+            (None, Some(nb)) => nb.id.clone(),
+            _ => unreachable!(),
         };
 
-        let existing_notes = self.list_notes(&NoteFilter {
-            book_id: Some(target_book_id.clone()),
-            ..Default::default()
-        })?;
-        for mut note in notes {
-            let is_dup = existing_notes.iter().any(|ex| {
-                ex.chapter_index == note.chapter_index
-                    && ex.quote_text == note.quote_text
-                    && ex.note_content == note.note_content
-            });
-            if is_dup {
-                report.skipped_duplicates += 1;
-                continue;
+        // 3. Execute ALL SQLite mutations inside a single atomic transaction
+        let tx_result: HareadResult<ImportReport> = (|| {
+            let mut conn = self.lock_conn()?;
+            let tx = conn
+                .transaction()
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+            if let Some(ref book) = new_book_opt {
+                let layout_str = match book.layout {
+                    LayoutMode::Reflowable => "reflowable",
+                    LayoutMode::Fixed => "fixed",
+                };
+                tx.execute(
+                    r#"
+                    INSERT INTO books (
+                        id, user_id, title, author, description, md5, partial_md5, format,
+                        publisher, file_size, page_count, local_path, remote_object_key,
+                        cover_hash, cover_url, cover_public_id,
+                        charset, published_at, identifier, language, subject, rights, isbn, layout,
+                        is_favorite, is_pinned, added_at, last_opened_at, updated_at, deleted_at
+                    ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                        ?9, ?10, ?11, ?12, ?13,
+                        ?14, ?15, ?16,
+                        ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
+                        ?25, ?26, ?27, ?28, ?29, ?30
+                    )
+                    "#,
+                    params![
+                        book.id,
+                        book.user_id,
+                        book.title,
+                        book.author,
+                        book.description,
+                        book.md5,
+                        book.partial_md5,
+                        book.format.as_str(),
+                        book.publisher,
+                        book.file_size,
+                        book.page_count,
+                        book.local_path,
+                        book.remote_object_key,
+                        book.cover_hash,
+                        book.cover_url,
+                        book.cover_public_id,
+                        book.charset,
+                        book.published_at,
+                        book.identifier,
+                        book.language,
+                        book.subject,
+                        book.rights,
+                        book.isbn,
+                        layout_str,
+                        i32::from(book.is_favorite),
+                        i32::from(book.is_pinned),
+                        book.added_at.to_rfc3339(),
+                        book.last_opened_at.map(|d| d.to_rfc3339()),
+                        book.updated_at.to_rfc3339(),
+                        book.deleted_at.map(|d| d.to_rfc3339()),
+                    ],
+                )
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+                tx.execute(
+                    "INSERT INTO books_fts (book_id, title, author, description, publisher, isbn) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        book.id,
+                        book.title,
+                        book.author,
+                        book.description.as_deref().unwrap_or(""),
+                        book.publisher.as_deref().unwrap_or(""),
+                        book.isbn.as_deref().unwrap_or(""),
+                    ],
+                )
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
             }
-            note.id = Uuid::new_v4().to_string();
-            note.book_id = target_book_id.clone();
-            self.upsert_note(&note)?;
-            report.imported_notes += 1;
-        }
 
-        for mut ink in ink_pages {
-            ink.book_id = target_book_id.clone();
-            self.save_pdf_ink_page(&ink)?;
-        }
+            let mut report = ImportReport {
+                book_id: Some(target_book_id.clone()),
+                ..Default::default()
+            };
 
-        for mut bm in bookmarks {
-            bm.id = Uuid::new_v4().to_string();
-            bm.book_id = target_book_id.clone();
-            self.create_bookmark(&bm)?;
-            report.imported_bookmarks += 1;
-        }
+            // Load existing notes fingerprints inside transaction for dedup
+            let mut existing_note_fps: Vec<(i32, String, String)> = Vec::new();
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT chapter_index, quote_text, note_content FROM notes \
+                         WHERE book_id = ?1 AND deleted_at IS NULL AND content_format != 'ink_svg'",
+                    )
+                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![&target_book_id], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })
+                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                for row in rows {
+                    existing_note_fps
+                        .push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
+                }
+            }
 
-        if let Some(mut prog) = progress {
-            prog.book_id = target_book_id.clone();
-            if self.get_reading_progress(&target_book_id)?.is_none() {
-                self.save_reading_progress(&prog)?;
+            let now_iso = Utc::now().to_rfc3339();
+
+            for mut note in notes {
+                let is_dup = existing_note_fps.iter().any(|(ci, q, c)| {
+                    *ci == note.chapter_index && *q == note.quote_text && *c == note.note_content
+                });
+                if is_dup {
+                    report.skipped_duplicates += 1;
+                    continue;
+                }
+                note.id = Uuid::new_v4().to_string();
+                note.book_id = target_book_id.clone();
+                let tags_json = serde_json::to_string(&note.tags)?;
+
+                tx.execute(
+                    r#"
+                    INSERT INTO notes (
+                        id, book_id, user_id, chapter_title, chapter_index, quote_text,
+                        cfi, range_json, note_content, content_format, percentage,
+                        highlight_style, color_hex, tags_json, created_at, updated_at, deleted_at
+                    ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6,
+                        ?7, ?8, ?9, ?10, ?11,
+                        ?12, ?13, ?14, ?15, ?16, NULL
+                    )
+                    "#,
+                    params![
+                        note.id,
+                        note.book_id,
+                        note.user_id,
+                        note.chapter_title,
+                        note.chapter_index,
+                        note.quote_text,
+                        note.cfi,
+                        note.range_json,
+                        note.note_content,
+                        note.content_format.as_str(),
+                        note.percentage,
+                        note.highlight_style.as_str(),
+                        note.color_hex,
+                        tags_json,
+                        note.created_at.to_rfc3339(),
+                        now_iso,
+                    ],
+                )
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+                tx.execute(
+                    "INSERT INTO notes_fts (note_id, book_id, quote_text, note_content, chapter_title) \
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        note.id,
+                        note.book_id,
+                        note.quote_text,
+                        note.note_content,
+                        note.chapter_title,
+                    ],
+                )
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+
+                existing_note_fps.push((note.chapter_index, note.quote_text, note.note_content));
+                report.imported_notes += 1;
+            }
+
+            // PDF ink pages
+            for mut ink in ink_pages {
+                ink.book_id = target_book_id.clone();
+                let ink_id = format!("ink:{}:{}", ink.book_id, ink.page_index);
+                if ink.items.is_empty() {
+                    tx.execute("DELETE FROM notes WHERE id = ?1", params![ink_id])
+                        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                } else {
+                    let payload = serde_json::to_string(&ink)?;
+                    let ch_idx = i32::try_from(ink.page_index).unwrap_or(0);
+                    tx.execute(
+                        r#"
+                        INSERT INTO notes (
+                            id, book_id, user_id, chapter_title, chapter_index, quote_text,
+                            cfi, range_json, note_content, content_format, percentage,
+                            highlight_style, color_hex, tags_json, created_at, updated_at, deleted_at
+                        ) VALUES (
+                            ?1, ?2, NULL, ?3, ?4, '',
+                            NULL, ?5, '', 'ink_svg', 0.0,
+                            'background', '#e06c75', '[]', ?6, ?6, NULL
+                        )
+                        ON CONFLICT(id) DO UPDATE SET
+                            range_json = excluded.range_json,
+                            updated_at = excluded.updated_at,
+                            deleted_at = NULL
+                        "#,
+                        params![
+                            ink_id,
+                            ink.book_id,
+                            format!("Halaman {}", ink.page_index + 1),
+                            ch_idx,
+                            payload,
+                            now_iso,
+                        ],
+                    )
+                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                }
+            }
+
+            // Bookmarks (deduplicated by chapter_index + page + label)
+            for mut bm in bookmarks {
+                let exists: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM bookmarks WHERE book_id = ?1 AND chapter_index = ?2 \
+                         AND page = ?3 AND label = ?4 AND deleted_at IS NULL LIMIT 1",
+                        params![&target_book_id, bm.chapter_index, bm.page, bm.label],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                if exists.is_some() {
+                    report.skipped_duplicates += 1;
+                    continue;
+                }
+                bm.id = Uuid::new_v4().to_string();
+                bm.book_id = target_book_id.clone();
+                tx.execute(
+                    r#"
+                    INSERT INTO bookmarks (
+                        id, book_id, user_id, cfi, xpath, label, chapter_title,
+                        chapter_index, page, percentage, created_at, updated_at, deleted_at
+                    ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                        ?8, ?9, ?10, ?11, ?12, NULL
+                    )
+                    "#,
+                    params![
+                        bm.id,
+                        bm.book_id,
+                        bm.user_id,
+                        bm.cfi,
+                        bm.xpath,
+                        bm.label,
+                        bm.chapter_title,
+                        bm.chapter_index,
+                        bm.page,
+                        bm.percentage,
+                        bm.created_at.to_rfc3339(),
+                        now_iso,
+                    ],
+                )
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                report.imported_bookmarks += 1;
+            }
+
+            // Vocab words (deduplicated by word per book)
+            for mut vw in vocab_words {
+                let exists: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM vocab_words WHERE book_id = ?1 AND lower(word) = lower(?2) \
+                         AND deleted_at IS NULL LIMIT 1",
+                        params![&target_book_id, vw.word],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                if exists.is_some() {
+                    report.skipped_duplicates += 1;
+                    continue;
+                }
+                vw.id = Uuid::new_v4().to_string();
+                vw.book_id = target_book_id.clone();
+                tx.execute(
+                    r#"
+                    INSERT INTO vocab_words (
+                        id, book_id, user_id, word, sentence, definition, chapter_title,
+                        created_at, updated_at, deleted_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
+                    "#,
+                    params![
+                        vw.id,
+                        vw.book_id,
+                        vw.user_id,
+                        vw.word,
+                        vw.sentence,
+                        vw.definition,
+                        vw.chapter_title,
+                        vw.created_at.to_rfc3339(),
+                        now_iso,
+                    ],
+                )
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                report.imported_vocab += 1;
+            }
+
+            // Reading progress (insert only if none exists yet for this book)
+            if let Some(mut prog) = progress {
+                let has_prog: Option<String> = tx
+                    .query_row(
+                        "SELECT book_id FROM reading_progress WHERE book_id = ?1",
+                        params![&target_book_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                if has_prog.is_none() {
+                    prog.book_id = target_book_id.clone();
+                    tx.execute(
+                        r#"
+                        INSERT INTO reading_progress (
+                            book_id, user_id, cfi, xpath, chapter_index, chapter_href,
+                            chapter_title, percentage, page, snippet_text, device_id, updated_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                        "#,
+                        params![
+                            prog.book_id,
+                            prog.user_id,
+                            prog.cfi,
+                            prog.xpath,
+                            prog.chapter_index,
+                            prog.chapter_href,
+                            prog.chapter_title,
+                            prog.percentage,
+                            prog.page,
+                            prog.snippet_text,
+                            prog.device_id,
+                            prog.updated_at.to_rfc3339(),
+                        ],
+                    )
+                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                }
+            }
+
+            // Reading sessions (idempotent MAX duration clamped to 86,400s/day)
+            for sess in sessions {
+                let clamped = sess.duration_seconds.clamp(0, 86_400);
+                if clamped == 0
+                    || chrono::NaiveDate::parse_from_str(&sess.date_ymd, "%Y-%m-%d").is_err()
+                {
+                    continue;
+                }
+                let sid = Uuid::new_v4().to_string();
+                tx.execute(
+                    r#"
+                    INSERT INTO reading_sessions (id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at)
+                    VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
+                    ON CONFLICT(book_id, date_ymd) DO UPDATE SET
+                        duration_seconds = MAX(reading_sessions.duration_seconds, excluded.duration_seconds),
+                        device_id = COALESCE(excluded.device_id, reading_sessions.device_id),
+                        updated_at = excluded.updated_at
+                    "#,
+                    params![
+                        sid,
+                        &target_book_id,
+                        sess.date_ymd,
+                        clamped,
+                        sess.device_id,
+                        now_iso,
+                    ],
+                )
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+            }
+
+            // Per-book style override
+            if let Some(style) = style_override {
+                let style_json = serde_json::to_string(&style.style_patch)?;
+                tx.execute(
+                    r#"
+                    INSERT INTO book_style_overrides (book_id, enabled, style_json, custom_css, updated_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5)
+                    ON CONFLICT(book_id) DO UPDATE SET
+                        enabled = excluded.enabled,
+                        style_json = excluded.style_json,
+                        custom_css = excluded.custom_css,
+                        updated_at = excluded.updated_at
+                    "#,
+                    params![
+                        &target_book_id,
+                        i32::from(style.enabled),
+                        style_json,
+                        style.custom_css,
+                        now_iso,
+                    ],
+                )
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+            }
+
+            tx.commit()
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+            Ok(report)
+        })();
+
+        // Roll back newly created vault files if DB transaction failed
+        if tx_result.is_err() {
+            for fpath in created_vault_files {
+                let _ = fs::remove_file(fpath);
             }
         }
 
-        for sess in sessions {
-            let _ = self.import_reading_session_seconds(
-                &target_book_id,
-                &sess.date_ymd,
-                sess.duration_seconds,
-                sess.device_id.as_deref(),
-            );
-        }
-
-        if let Some(mut style) = style_override {
-            style.book_id = target_book_id;
-            self.save_book_style_override(&style)?;
-        }
-
-        Ok(report)
+        tx_result
     }
+}
+
+fn validate_hdz_entries(archive: &mut ZipArchive<File>) -> HareadResult<()> {
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| HareadError::ParseError(e.to_string()))?;
+        let name = entry.name();
+        if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
+            return Err(HareadError::Unauthorized(format!(
+                "Entri arsip .hdz tidak aman: {name}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn write_zip_json<T: Serialize>(
@@ -346,7 +814,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrips_complete_hdz_archive_with_notes_bookmarks_progress_and_styles() {
+    fn roundtrips_complete_hdz_archive_with_notes_bookmarks_vocab_progress_and_styles() {
         let dir1 = tempdir().unwrap();
         let storage1 = StorageEngine::open_in_vault(dir1.path()).unwrap();
 
@@ -401,6 +869,18 @@ mod tests {
             })
             .unwrap();
 
+        // Insert a vocabulary word directly
+        {
+            let conn = storage1.lock_conn().unwrap();
+            let now = Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO vocab_words (id, book_id, word, sentence, definition, chapter_title, created_at, updated_at) \
+                 VALUES ('v1', ?1, 'ephemeral', 'An ephemeral moment.', 'Lasting for a very short time.', 'Bab 1', ?2, ?2)",
+                params![book.id, now],
+            )
+            .unwrap();
+        }
+
         storage1
             .save_book_style_override(&BookStyleOverride {
                 book_id: book.id.clone(),
@@ -417,11 +897,49 @@ mod tests {
         // Import into a brand new vault
         let dir2 = tempdir().unwrap();
         let storage2 = StorageEngine::open_in_vault(dir2.path()).unwrap();
+
+        let inspected = storage2.inspect_book_hdz(&hdz_path).unwrap();
+        assert_eq!(inspected.book_title, "Buku Portabel");
+        assert!(inspected.existing_book_id.is_none());
+        assert_eq!(inspected.notes_count, 1);
+        assert_eq!(inspected.bookmarks_count, 1);
+        assert_eq!(inspected.vocab_count, 1);
+
         let report = storage2.import_book_hdz(&hdz_path).unwrap();
         assert_eq!(report.imported_notes, 1);
         assert_eq!(report.imported_bookmarks, 1);
+        assert_eq!(report.imported_vocab, 1);
+        assert!(!report.skipped_book);
         let new_id = report.book_id.unwrap();
         assert_eq!(storage2.list_books(false).unwrap().len(), 1);
         assert!(storage2.get_book_style_override(&new_id).unwrap().is_some());
+        assert_eq!(
+            storage2.list_vocab_words_for_book(&new_id).unwrap().len(),
+            1
+        );
+
+        // Re-inspect detects MD5 collision
+        let inspected2 = storage2.inspect_book_hdz(&hdz_path).unwrap();
+        assert_eq!(
+            inspected2.existing_book_id.as_deref(),
+            Some(new_id.as_str())
+        );
+
+        // Skip policy leaves everything untouched
+        let skip_report = storage2
+            .import_book_hdz_with_policy(&hdz_path, HdzConflictPolicy::Skip)
+            .unwrap();
+        assert!(skip_report.skipped_book);
+        assert_eq!(skip_report.imported_notes, 0);
+
+        // Merge policy deduplicates notes, bookmarks, and vocab cleanly
+        let merge_report = storage2
+            .import_book_hdz_with_policy(&hdz_path, HdzConflictPolicy::Merge)
+            .unwrap();
+        assert!(!merge_report.skipped_book);
+        assert_eq!(merge_report.imported_notes, 0);
+        assert_eq!(merge_report.imported_bookmarks, 0);
+        assert_eq!(merge_report.imported_vocab, 0);
+        assert_eq!(merge_report.skipped_duplicates, 3);
     }
 }

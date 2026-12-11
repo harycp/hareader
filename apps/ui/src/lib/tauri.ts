@@ -265,11 +265,12 @@ export interface ReaderTypography {
   reading_ruler_mode: "stepped" | "pointer";
   reading_ruler_opacity: number;
   paragraph_focus: boolean;
+  paragraph_focus_zen_card: boolean;
   rsvp_wpm: number;
   auto_scroll_speed: number;
-  zh_convert: "none" | "s2t" | "t2s" | "s2tw" | "s2hk";
+  zh_convert: "none" | "s2t" | "t2s" | "s2tw" | "s2twp" | "s2hk";
   text_color: TextColorConfig;
-  select_action: "popover" | "highlight" | "note" | "copy";
+  select_action: "popover" | "highlight" | "note" | "copy" | "search";
 }
 
 export interface BookStyleOverride {
@@ -317,6 +318,7 @@ export interface UserSettings {
   custom_app_css: string;
   custom_book_css: string;
   note_tags: string[];
+  web_search_url: string;
   updated_at: string;
 }
 
@@ -331,6 +333,7 @@ export interface HeatmapDay {
   date_ymd: string;
   duration_seconds: number;
   level: number;
+  books_read: string[];
 }
 
 export interface BookReadingStat {
@@ -362,9 +365,23 @@ export interface ReadingStatsSummary {
   top_books: BookReadingStat[];
 }
 
+export interface HdzInspectReport {
+  source_path: string;
+  book_title: string;
+  book_author: string;
+  md5: string;
+  existing_book_id?: string | null;
+  existing_book_title?: string | null;
+  notes_count: number;
+  bookmarks_count: number;
+  vocab_count: number;
+}
+
 export interface ImportReport {
   imported_notes: number;
   imported_bookmarks: number;
+  imported_vocab: number;
+  skipped_book: boolean;
   skipped_duplicates: number;
   unmatched_books: string[];
   book_id?: string | null;
@@ -420,6 +437,7 @@ export const DEFAULT_TYPOGRAPHY: ReaderTypography = {
   reading_ruler_mode: "stepped",
   reading_ruler_opacity: 0.45,
   paragraph_focus: false,
+  paragraph_focus_zen_card: false,
   rsvp_wpm: 320,
   auto_scroll_speed: 42,
   zh_convert: "none",
@@ -438,6 +456,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   custom_app_css: "",
   custom_book_css: "",
   note_tags: ["Penting", "Kutipan", "Ide", "Riset"],
+  web_search_url: "https://www.google.com/search?q={query}",
   updated_at: new Date().toISOString(),
 };
 
@@ -808,6 +827,8 @@ export async function getReadingStats(
   todayYmd: string,
   rangeDays = 30,
   bookId?: string | null,
+  customStartYmd?: string | null,
+  customEndYmd?: string | null,
 ): Promise<ReadingStatsSummary> {
   if (!isTauriRuntime()) {
     return {
@@ -834,6 +855,8 @@ export async function getReadingStats(
     todayYmd,
     rangeDays,
     bookId: bookId ?? null,
+    customStartYmd: customStartYmd ?? null,
+    customEndYmd: customEndYmd ?? null,
   });
 }
 
@@ -881,9 +904,32 @@ export async function exportBookHdz(bookId: string): Promise<boolean> {
   return invoke<boolean>("export_book_hdz", { bookId });
 }
 
-export async function pickAndImportHdz(): Promise<ImportReport | null> {
+export async function pickAndInspectHdz(): Promise<HdzInspectReport | null> {
   if (!isTauriRuntime()) return null;
-  return invoke<ImportReport | null>("pick_and_import_hdz");
+  return invoke<HdzInspectReport | null>("pick_and_inspect_hdz");
+}
+
+export async function inspectBookHdzPath(
+  sourcePath: string,
+): Promise<HdzInspectReport> {
+  return invoke<HdzInspectReport>("inspect_book_hdz_path", { sourcePath });
+}
+
+export async function importBookHdzPath(
+  sourcePath: string,
+  conflictPolicy: "merge" | "skip" = "merge",
+): Promise<ImportReport> {
+  return invoke<ImportReport>("import_book_hdz_path", {
+    sourcePath,
+    conflictPolicy,
+  });
+}
+
+export async function pickAndImportHdz(
+  conflictPolicy: "merge" | "skip" = "merge",
+): Promise<ImportReport | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ImportReport | null>("pick_and_import_hdz", { conflictPolicy });
 }
 
 export async function listSnapshots(): Promise<SnapshotInfo[]> {

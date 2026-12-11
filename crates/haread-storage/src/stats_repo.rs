@@ -1,5 +1,5 @@
 //! Real reading time tracking (atomic heartbeat upserts), streaks, adaptive bucketing charts,
-//! 52-week activity heatmap, and top books leaderboard computed natively in Rust.
+//! 52-week activity heatmap (with books read per day), custom date ranges, and top books leaderboard.
 
 use std::collections::BTreeMap;
 
@@ -92,6 +92,7 @@ impl StorageEngine {
         .map_err(|e| HareadError::StorageError(e.to_string()))?;
         Ok(())
     }
+
     /// Lists all reading sessions for a single book (used by `.hdz` export).
     pub fn list_reading_sessions_for_book(
         &self,
@@ -164,11 +165,23 @@ impl StorageEngine {
     }
 
     /// Computes complete reading statistics: KPIs, distinct current & longest streak,
-    /// adaptive-bucketed chart points, 52-week heatmap, and top books leaderboard.
+    /// adaptive-bucketed chart points (preset `range_days` OR explicit custom start/end dates),
+    /// 52-week heatmap with books read per day, and top books leaderboard.
     pub fn get_reading_stats(
         &self,
         today_ymd: &str,
         range_days: u32,
+        book_id_filter: Option<&str>,
+    ) -> HareadResult<ReadingStatsSummary> {
+        self.get_reading_stats_with_range(today_ymd, range_days, None, None, book_id_filter)
+    }
+
+    pub fn get_reading_stats_with_range(
+        &self,
+        today_ymd: &str,
+        range_days: u32,
+        custom_start_ymd: Option<&str>,
+        custom_end_ymd: Option<&str>,
         book_id_filter: Option<&str>,
     ) -> HareadResult<ReadingStatsSummary> {
         let today = NaiveDate::parse_from_str(today_ymd, "%Y-%m-%d")
@@ -240,53 +253,70 @@ impl StorageEngine {
             .map(|v| u64::try_from(v.max(0)).unwrap_or(0))
             .map_err(|e| HareadError::StorageError(e.to_string()))?;
 
-        // 3. Aggregate daily totals (all-time, optionally filtered by book_id)
+        // 3. Aggregate daily totals AND per-day books read (all-time, optionally filtered by book_id)
         let mut daily_map: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+        let mut daily_books_map: BTreeMap<NaiveDate, Vec<String>> = BTreeMap::new();
         {
             let mut stmt = if book_id_filter.is_some() {
                 conn.prepare(
-                    "SELECT rs.date_ymd, SUM(rs.duration_seconds) \
+                    "SELECT rs.date_ymd, b.title, SUM(rs.duration_seconds) AS dur \
                      FROM reading_sessions rs \
                      INNER JOIN books b ON b.id = rs.book_id \
                      WHERE b.deleted_at IS NULL AND rs.book_id = ?1 \
-                     GROUP BY rs.date_ymd ORDER BY rs.date_ymd ASC",
+                     GROUP BY rs.date_ymd, b.id \
+                     ORDER BY rs.date_ymd ASC, dur DESC",
                 )
             } else {
                 conn.prepare(
-                    "SELECT rs.date_ymd, SUM(rs.duration_seconds) \
+                    "SELECT rs.date_ymd, b.title, SUM(rs.duration_seconds) AS dur \
                      FROM reading_sessions rs \
                      INNER JOIN books b ON b.id = rs.book_id \
                      WHERE b.deleted_at IS NULL \
-                     GROUP BY rs.date_ymd ORDER BY rs.date_ymd ASC",
+                     GROUP BY rs.date_ymd, b.id \
+                     ORDER BY rs.date_ymd ASC, dur DESC",
                 )
             }
             .map_err(|e| HareadError::StorageError(e.to_string()))?;
 
-            let mut collect_row = |date_str: String, secs: i64| {
+            let mut collect_row = |date_str: String, title: String, secs: i64| {
                 if let Ok(d) = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
                     && secs > 0
                 {
                     *daily_map.entry(d).or_insert(0) += secs;
+                    let titles = daily_books_map.entry(d).or_default();
+                    if titles.len() < 5 && !titles.contains(&title) {
+                        titles.push(title);
+                    }
                 }
             };
 
             if let Some(bid) = book_id_filter {
                 let rows = stmt
                     .query_map(params![bid], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, i64>(2)?,
+                        ))
                     })
                     .map_err(|e| HareadError::StorageError(e.to_string()))?;
                 for row in rows {
-                    let (d, s) = row.map_err(|e| HareadError::StorageError(e.to_string()))?;
-                    collect_row(d, s);
+                    let (d, t, s) = row.map_err(|e| HareadError::StorageError(e.to_string()))?;
+                    collect_row(d, t, s);
                 }
             } else {
                 let rows = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, i64>(2)?,
+                        ))
+                    })
                     .map_err(|e| HareadError::StorageError(e.to_string()))?;
                 for row in rows {
-                    let (d, s) = row.map_err(|e| HareadError::StorageError(e.to_string()))?;
-                    collect_row(d, s);
+                    let (d, t, s) = row.map_err(|e| HareadError::StorageError(e.to_string()))?;
+                    collect_row(d, t, s);
                 }
             }
         }
@@ -310,12 +340,29 @@ impl StorageEngine {
         let current_streak_days = compute_current_streak(&daily_map, today);
         let longest_streak_days = compute_longest_streak(&daily_map);
 
-        // 5. Adaptive chart bucketing
-        let clamped_days = range_days.clamp(7, 1095);
-        let start_date = today - Duration::days(i64::from(clamped_days - 1));
-        let (bucket_granularity, chart_points) = build_chart_buckets(&daily_map, start_date, today);
+        // 5. Adaptive chart bucketing (custom range OR preset range_days)
+        let (start_date, end_date) = match (
+            custom_start_ymd.and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()),
+            custom_end_ymd.and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()),
+        ) {
+            (Some(cs), Some(ce)) if cs <= ce => {
+                // Clamp max custom span to 3 years (1095 days)
+                let clamped_start = if (ce - cs).num_days() > 1095 {
+                    ce - Duration::days(1095)
+                } else {
+                    cs
+                };
+                (clamped_start, ce)
+            }
+            _ => {
+                let clamped_days = range_days.clamp(7, 1095);
+                (today - Duration::days(i64::from(clamped_days - 1)), today)
+            }
+        };
+        let (bucket_granularity, chart_points) =
+            build_chart_buckets(&daily_map, start_date, end_date);
 
-        // 6. 52-Week Activity Heatmap (364 days ending today)
+        // 6. 52-Week Activity Heatmap (364 days ending today) with per-day book titles
         let heatmap_start = today - Duration::days(363);
         let mut heatmap = Vec::with_capacity(364);
         let mut cursor = heatmap_start;
@@ -332,6 +379,7 @@ impl StorageEngine {
                 date_ymd: cursor.format("%Y-%m-%d").to_string(),
                 duration_seconds: secs,
                 level,
+                books_read: daily_books_map.get(&cursor).cloned().unwrap_or_default(),
             });
             cursor += Duration::days(1);
         }
@@ -392,7 +440,6 @@ impl StorageEngine {
 }
 
 fn compute_current_streak(daily_map: &BTreeMap<NaiveDate, i64>, today: NaiveDate) -> u32 {
-    // Allow streak to continue if user read today OR yesterday (hasn't read yet today).
     let mut cursor = if daily_map.get(&today).copied().unwrap_or(0) > 0 {
         today
     } else if daily_map
@@ -549,5 +596,22 @@ mod tests {
         assert_eq!(stats.chart_points.len(), 30);
         assert_eq!(stats.heatmap.len(), 364);
         assert_eq!(stats.top_books.len(), 1);
+        let today_cell = stats.heatmap.last().unwrap();
+        assert_eq!(today_cell.date_ymd, "2026-12-11");
+        assert_eq!(today_cell.books_read, vec!["Atomic Habits".to_string()]);
+
+        // Custom date range test
+        let custom = storage
+            .get_reading_stats_with_range(
+                "2026-12-11",
+                30,
+                Some("2026-11-01"),
+                Some("2026-11-05"),
+                None,
+            )
+            .unwrap();
+        assert_eq!(custom.chart_points.len(), 5);
+        assert_eq!(custom.chart_points[0].start_ymd, "2026-11-01");
+        assert_eq!(custom.chart_points[0].duration_seconds, 300);
     }
 }

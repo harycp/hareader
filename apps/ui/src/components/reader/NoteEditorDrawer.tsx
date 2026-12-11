@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Copy,
   Eye,
   Highlighter,
   Image as ImageIcon,
+  Maximize2,
+  Minimize2,
   Plus,
   Save,
   Strikethrough,
@@ -21,6 +23,8 @@ import {
   renderNotePreview,
 } from "../../lib/tauri";
 
+const DRAWER_WIDTH_STORAGE_KEY = "haread_note_drawer_width";
+
 interface NoteEditorDrawerProps {
   note: Note;
   availableTags: string[];
@@ -31,11 +35,27 @@ interface NoteEditorDrawerProps {
   onClose: () => void;
 }
 
-const STYLE_BUTTONS: { id: HighlightStyle; label: string; icon: React.ReactNode }[] = [
-  { id: "background", label: "Sorotan", icon: <Highlighter className="h-3.5 w-3.5" /> },
-  { id: "underline", label: "Garis Bawah", icon: <Underline className="h-3.5 w-3.5" /> },
+const STYLE_BUTTONS: {
+  id: HighlightStyle;
+  label: string;
+  icon: React.ReactNode;
+}[] = [
+  {
+    id: "background",
+    label: "Sorotan",
+    icon: <Highlighter className="h-3.5 w-3.5" />,
+  },
+  {
+    id: "underline",
+    label: "Garis Bawah",
+    icon: <Underline className="h-3.5 w-3.5" />,
+  },
   { id: "wavy", label: "Gelombang", icon: <Waves className="h-3.5 w-3.5" /> },
-  { id: "strikethrough", label: "Coret", icon: <Strikethrough className="h-3.5 w-3.5" /> },
+  {
+    id: "strikethrough",
+    label: "Coret",
+    icon: <Strikethrough className="h-3.5 w-3.5" />,
+  },
 ];
 
 export function NoteEditorDrawer({
@@ -58,6 +78,17 @@ export function NoteEditorDrawer({
   const [previewMode, setPreviewMode] = useState(false);
   const [previewHtml, setPreviewHtml] = useState("");
   const [saving, setSaving] = useState(false);
+  const [floating, setFloating] = useState(false);
+  const [widthPx, setWidthPx] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(DRAWER_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 280 && saved <= 640) return saved;
+    } catch {
+      // ignore
+    }
+    return 336;
+  });
+  const resizingRef = useRef(false);
 
   useEffect(() => {
     setContent(note.note_content);
@@ -67,6 +98,30 @@ export function NoteEditorDrawer({
     setTags(note.tags ?? []);
     setPreviewMode(false);
   }, [note]);
+
+  // Drag-resize left edge (persisted to localStorage)
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!resizingRef.current) return;
+      const next = Math.max(280, Math.min(640, window.innerWidth - e.clientX));
+      setWidthPx(next);
+    };
+    const onUp = () => {
+      if (!resizingRef.current) return;
+      resizingRef.current = false;
+      try {
+        localStorage.setItem(DRAWER_WIDTH_STORAGE_KEY, String(widthPx));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [widthPx]);
 
   // Live Rust sanitized Markdown/HTML preview via pulldown-cmark + ammonia
   useEffect(() => {
@@ -99,6 +154,7 @@ export function NoteEditorDrawer({
   };
 
   const handleSave = async () => {
+    if (saving) return;
     setSaving(true);
     try {
       await onSave({
@@ -117,10 +173,11 @@ export function NoteEditorDrawer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // IME-safe Ctrl/Cmd + Enter save shortcut
+    // IME-safe & repeat-safe Ctrl/Cmd + Enter save shortcut
     if (
       (e.ctrlKey || e.metaKey) &&
       e.key === "Enter" &&
+      !e.repeat &&
       !e.nativeEvent.isComposing
     ) {
       e.preventDefault();
@@ -130,12 +187,30 @@ export function NoteEditorDrawer({
 
   return (
     <aside
-      className="flex w-80 shrink-0 flex-col border-l text-xs shadow-xl"
+      className={
+        floating
+          ? "fixed right-6 top-16 bottom-12 z-40 flex flex-col rounded-lg border text-xs shadow-2xl"
+          : "relative flex shrink-0 flex-col border-l text-xs shadow-xl"
+      }
       style={{
+        width: `${widthPx}px`,
         backgroundColor: "var(--hr-surface)",
         borderColor: "var(--hr-border)",
+        boxShadow: floating ? "var(--hr-shadow)" : undefined,
       }}
     >
+      {/* Left-edge drag resize handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        title="Seret untuk mengubah lebar editor catatan"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          resizingRef.current = true;
+        }}
+        className="absolute bottom-0 left-0 top-0 z-10 w-1.5 cursor-ew-resize hover:bg-[var(--hr-accent)]/40"
+      />
+
       {/* Header */}
       <div
         className="flex h-10 shrink-0 items-center justify-between border-b px-3"
@@ -162,6 +237,19 @@ export function NoteEditorDrawer({
               <ImageIcon className="h-3.5 w-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setFloating((v) => !v)}
+            title={floating ? "Tempelkan ke Sisi Kanan" : "Mode Mengambang"}
+            className="rounded p-1 hover:opacity-80"
+            style={{ color: "var(--hr-text-muted)" }}
+          >
+            {floating ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -194,7 +282,9 @@ export function NoteEditorDrawer({
             </span>
             <button
               type="button"
-              onClick={() => void navigator.clipboard.writeText(note.quote_text)}
+              onClick={() =>
+                void navigator.clipboard.writeText(note.quote_text)
+              }
               title="Salin Kutipan"
               className="ml-2 shrink-0 hover:opacity-80"
             >
@@ -381,9 +471,7 @@ export function NoteEditorDrawer({
                     borderColor: active
                       ? "var(--hr-accent)"
                       : "var(--hr-border)",
-                    color: active
-                      ? "var(--hr-accent)"
-                      : "var(--hr-text-muted)",
+                    color: active ? "var(--hr-accent)" : "var(--hr-text-muted)",
                   }}
                 >
                   #{tag}
@@ -397,7 +485,7 @@ export function NoteEditorDrawer({
               value={newTag}
               onChange={(e) => setNewTag(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   handleAddNewTag();
                 }

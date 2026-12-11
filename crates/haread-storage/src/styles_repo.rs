@@ -9,6 +9,36 @@ use uuid::Uuid;
 
 use crate::{StorageEngine, parse_dt};
 
+/// Validates binary font header magic bytes to reject spoofed/corrupted font files before copying.
+/// Supports TrueType (`\0\x01\0\0`, `true`, `typ1`), OpenType (`OTTO`), TrueType Collection (`ttcf`),
+/// WOFF (`wOFF`), and WOFF2 (`wOF2`).
+pub fn validate_font_magic_bytes(header: &[u8], ext: &str) -> HareadResult<()> {
+    if header.len() < 4 {
+        return Err(HareadError::ParseError(
+            "Berkas font tidak valid atau kosong (kurang dari 4 byte)".to_string(),
+        ));
+    }
+    let magic = &header[..4];
+    let valid = match ext {
+        "ttf" => {
+            magic == [0x00, 0x01, 0x00, 0x00]
+                || magic == b"true"
+                || magic == b"typ1"
+                || magic == b"ttcf"
+        }
+        "otf" => magic == b"OTTO" || magic == [0x00, 0x01, 0x00, 0x00] || magic == b"ttcf",
+        "woff" => magic == b"wOFF",
+        "woff2" => magic == b"wOF2",
+        _ => false,
+    };
+    if !valid {
+        return Err(HareadError::ParseError(format!(
+            "Header biner font tidak valid untuk format .{ext} (magic bytes tidak cocok)"
+        )));
+    }
+    Ok(())
+}
+
 impl StorageEngine {
     // -------------------------------------------------------------------------
     // Per-Book Style Overrides (Sparse Diff Overlay)
@@ -204,6 +234,8 @@ impl StorageEngine {
     // -------------------------------------------------------------------------
 
     pub fn import_custom_font(&self, source_path: &Path) -> HareadResult<CustomFont> {
+        use std::io::Read as _;
+
         let ext = source_path
             .extension()
             .and_then(|e| e.to_str())
@@ -214,6 +246,12 @@ impl StorageEngine {
                 "Format font tidak didukung: .{ext}"
             )));
         }
+
+        // Validate binary magic bytes before copying into the local vault
+        let mut f = std::fs::File::open(source_path)?;
+        let mut header = [0u8; 8];
+        let n = f.read(&mut header)?;
+        validate_font_magic_bytes(&header[..n], &ext)?;
 
         let raw_stem = source_path
             .file_stem()
@@ -344,4 +382,33 @@ fn map_text_rule_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TextRule> {
         updated_at: parse_dt(updated_str),
         deleted_at: deleted_str.map(parse_dt),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn validates_font_binary_magic_bytes_and_rejects_spoofed_files() {
+        assert!(validate_font_magic_bytes(&[0x00, 0x01, 0x00, 0x00, 0x00], "ttf").is_ok());
+        assert!(validate_font_magic_bytes(b"OTTO\x00\x0c", "otf").is_ok());
+        assert!(validate_font_magic_bytes(b"wOFF\x00\x01", "woff").is_ok());
+        assert!(validate_font_magic_bytes(b"wOF2\x00\x01", "woff2").is_ok());
+        assert!(validate_font_magic_bytes(b"<!DOCTYPE html>", "ttf").is_err());
+        assert!(validate_font_magic_bytes(b"wOFF", "woff2").is_err());
+
+        let dir = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
+        let fake_ttf = dir.path().join("spoof.ttf");
+        std::fs::write(&fake_ttf, b"not a real font").unwrap();
+        assert!(storage.import_custom_font(&fake_ttf).is_err());
+
+        let real_woff2 = dir.path().join("Inter_Custom.woff2");
+        std::fs::write(&real_woff2, b"wOF2\x00\x01\x00\x00dummy-payload").unwrap();
+        let imported = storage.import_custom_font(&real_woff2).unwrap();
+        assert_eq!(imported.family_name, "Inter Custom");
+        assert_eq!(imported.format, "woff2");
+    }
 }

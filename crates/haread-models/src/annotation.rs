@@ -304,6 +304,9 @@ pub struct HeatmapDay {
     pub duration_seconds: i64,
     /// Intensity bucket 0..=4.
     pub level: u8,
+    /// Titles of books read on this day (sorted by duration desc).
+    #[serde(default)]
+    pub books_read: Vec<String>,
 }
 
 /// Leaderboard entry for top read books.
@@ -339,12 +342,30 @@ pub struct ReadingStatsSummary {
     pub top_books: Vec<BookReadingStat>,
 }
 
+/// Pre-flight inspection report for a `.hdz` portable book package.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HdzInspectReport {
+    pub source_path: String,
+    pub book_title: String,
+    pub book_author: String,
+    pub md5: String,
+    pub existing_book_id: Option<String>,
+    pub existing_book_title: Option<String>,
+    pub notes_count: usize,
+    pub bookmarks_count: usize,
+    pub vocab_count: usize,
+}
+
 /// Summary report returned after importing JSON/CSV annotations or a `.hdz` package.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ImportReport {
     pub imported_notes: usize,
     pub imported_bookmarks: usize,
+    #[serde(default)]
+    pub imported_vocab: usize,
     pub skipped_duplicates: usize,
+    #[serde(default)]
+    pub skipped_book: bool,
     pub unmatched_books: Vec<String>,
     pub book_id: Option<String>,
 }

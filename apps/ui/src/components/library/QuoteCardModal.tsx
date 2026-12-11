@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Download, X } from "lucide-react";
 import { saveBinaryExport } from "../../lib/tauri";
 
@@ -134,27 +134,84 @@ function escapeXml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function getDimensions(aspect: AspectRatioId, quoteLen: number): { w: number; h: number } {
+function getDimensions(
+  aspect: AspectRatioId,
+  quoteLen: number,
+): { w: number; h: number } {
   if (aspect === "1:1") return { w: 900, h: 900 };
   if (aspect === "4:5") return { w: 900, h: 1125 };
   if (aspect === "16:9") return { w: 1200, h: 675 };
-  const autoH = Math.max(640, Math.min(1260, 560 + Math.ceil(quoteLen / 55) * 44));
+  const autoH = Math.max(
+    640,
+    Math.min(1260, 560 + Math.ceil(quoteLen / 55) * 44),
+  );
   return { w: 900, h: autoH };
 }
 
-export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps) {
-  const [templateId, setTemplateId] = useState<CardTemplateId>("obsidian_studio");
+async function loadImageSafe(
+  url: string,
+): Promise<{ img: HTMLImageElement; dataUrl: string } | null> {
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error("read failed"));
+      reader.readAsDataURL(blob);
+    });
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("img failed"));
+      el.src = dataUrl;
+    });
+    return { img, dataUrl };
+  } catch {
+    return null;
+  }
+}
+
+export function QuoteCardModal({
+  data,
+  onClose,
+  onStatus,
+}: QuoteCardModalProps) {
+  const [templateId, setTemplateId] =
+    useState<CardTemplateId>("obsidian_studio");
   const [aspect, setAspect] = useState<AspectRatioId>("4:5");
   const [showNote, setShowNote] = useState(Boolean(data.noteContent?.trim()));
+  const [showCover, setShowCover] = useState(Boolean(data.coverUrl));
   const [showProgress, setShowProgress] = useState(true);
   const [scaleExport, setScaleExport] = useState<2 | 3>(2);
   const [exporting, setExporting] = useState(false);
+  const [coverAsset, setCoverAsset] = useState<{
+    img: HTMLImageElement;
+    dataUrl: string;
+  } | null>(null);
 
   const canvasHelperRef = useRef<HTMLCanvasElement | null>(null);
   const tpl = useMemo(
     () => TEMPLATES.find((t) => t.id === templateId) ?? TEMPLATES[0],
     [templateId],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!data.coverUrl) {
+      setCoverAsset(null);
+      return;
+    }
+    void loadImageSafe(data.coverUrl).then((asset) => {
+      if (!cancelled) setCoverAsset(asset);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.coverUrl]);
+
+  const effectiveShowCover = showCover && Boolean(coverAsset);
 
   const renderToCanvas = (scale: number): HTMLCanvasElement => {
     const { w, h } = getDimensions(aspect, data.quote.length);
@@ -190,10 +247,16 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
     ctx.fillText("“", pad + 42, pad + 114);
 
     // Main quote body
-    const fontSize = data.quote.length > 260 ? 28 : data.quote.length > 140 ? 33 : 38;
+    const fontSize =
+      data.quote.length > 260 ? 28 : data.quote.length > 140 ? 33 : 38;
     ctx.fillStyle = tpl.text;
     ctx.font = `400 ${fontSize}px Georgia, Literata, serif`;
-    const quoteLines = wrapLines(ctx, data.quote, cw - 96, aspect === "16:9" ? 6 : 11);
+    const quoteLines = wrapLines(
+      ctx,
+      data.quote,
+      cw - 96,
+      aspect === "16:9" ? 6 : 10,
+    );
     let y = pad + 150;
     const lineH = fontSize * 1.48;
     for (const line of quoteLines) {
@@ -203,46 +266,67 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
 
     // Optional personal note
     if (showNote && data.noteContent?.trim()) {
-      y += 22;
-      ctx.fillStyle = tpl.accent;
-      ctx.fillRect(pad + 48, y - 10, 3, 56);
-      ctx.fillStyle = tpl.muted;
+      y += 18;
       ctx.font = "italic 22px Inter, 'Segoe UI', sans-serif";
       const noteLines = wrapLines(ctx, data.noteContent.trim(), cw - 118, 3);
+      const barHeight = Math.max(36, noteLines.length * 30 + 6);
+      ctx.fillStyle = tpl.accent;
+      ctx.fillRect(pad + 48, y - 10, 3, barHeight);
+      ctx.fillStyle = tpl.muted;
       for (const nLine of noteLines) {
         ctx.fillText(nLine, pad + 64, y + 12);
         y += 30;
       }
     }
 
-    // Footer metadata
-    const footY = pad + ch - 72;
+    // Footer metadata + optional mini book cover
+    const footY = pad + ch - 78;
     ctx.strokeStyle = tpl.border;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(pad + 48, footY - 24);
-    ctx.lineTo(pad + cw - 48, footY - 24);
+    ctx.moveTo(pad + 48, footY - 26);
+    ctx.lineTo(pad + cw - 48, footY - 26);
     ctx.stroke();
+
+    let textStartX = pad + 48;
+    if (effectiveShowCover && coverAsset) {
+      const covW = 46;
+      const covH = 64;
+      const covX = pad + 48;
+      const covY = footY - 12;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(covX, covY, covW, covH, 6);
+      ctx.clip();
+      ctx.drawImage(coverAsset.img, covX, covY, covW, covH);
+      ctx.restore();
+      ctx.strokeStyle = tpl.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(covX, covY, covW, covH, 6);
+      ctx.stroke();
+      textStartX = covX + covW + 18;
+    }
 
     ctx.fillStyle = tpl.text;
     ctx.font = "600 22px Inter, 'Segoe UI', sans-serif";
-    ctx.fillText(data.bookTitle.slice(0, 56), pad + 48, footY + 6);
+    ctx.fillText(data.bookTitle.slice(0, 48), textStartX, footY + 12);
 
     ctx.fillStyle = tpl.muted;
     ctx.font = "400 18px Inter, 'Segoe UI', sans-serif";
     const metaParts = [data.bookAuthor || "Unknown Author"];
-    if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 32));
+    if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 28));
     if (showProgress && typeof data.percentage === "number") {
       metaParts.push(`${data.percentage.toFixed(1)}%`);
     }
-    ctx.fillText(metaParts.join(" · "), pad + 48, footY + 34);
+    ctx.fillText(metaParts.join(" · "), textStartX, footY + 40);
 
     // Brand signature
     ctx.fillStyle = tpl.accent;
     ctx.font = "600 16px 'JetBrains Mono', monospace";
     const sig = "haread";
     const sigW = ctx.measureText(sig).width;
-    ctx.fillText(sig, pad + cw - 48 - sigW, footY + 34);
+    ctx.fillText(sig, pad + cw - 48 - sigW, footY + 40);
 
     return canvas;
   };
@@ -252,26 +336,62 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
     const pad = 64;
     const cw = w - pad * 2;
     const ch = h - pad * 2;
-    const measureCanvas = canvasHelperRef.current ?? document.createElement("canvas");
+    const measureCanvas =
+      canvasHelperRef.current ?? document.createElement("canvas");
     canvasHelperRef.current = measureCanvas;
     const ctx = measureCanvas.getContext("2d")!;
-    const fontSize = data.quote.length > 260 ? 28 : data.quote.length > 140 ? 33 : 38;
+    const fontSize =
+      data.quote.length > 260 ? 28 : data.quote.length > 140 ? 33 : 38;
     ctx.font = `400 ${fontSize}px Georgia, serif`;
-    const lines = wrapLines(ctx, data.quote, cw - 96, aspect === "16:9" ? 6 : 11);
+    const lines = wrapLines(
+      ctx,
+      data.quote,
+      cw - 96,
+      aspect === "16:9" ? 6 : 10,
+    );
 
+    const lineH = fontSize * 1.48;
     const lineSvg = lines
       .map(
         (line, i) =>
-          `<text x="${pad + 48}" y="${pad + 150 + i * fontSize * 1.48}" fill="${tpl.text}" font-family="Georgia, serif" font-size="${fontSize}">${escapeXml(line)}</text>`,
+          `<text x="${pad + 48}" y="${pad + 150 + i * lineH}" fill="${tpl.text}" font-family="Georgia, serif" font-size="${fontSize}">${escapeXml(line)}</text>`,
       )
       .join("\n  ");
 
+    // Personal note SVG block (1:1 parity with PNG export!)
+    let noteSvg = "";
+    if (showNote && data.noteContent?.trim()) {
+      ctx.font = "italic 22px Inter, 'Segoe UI', sans-serif";
+      const noteLines = wrapLines(ctx, data.noteContent.trim(), cw - 118, 3);
+      const noteStartY = pad + 150 + lines.length * lineH + 18;
+      const barH = Math.max(36, noteLines.length * 30 + 6);
+      const noteTextEls = noteLines
+        .map(
+          (nLine, i) =>
+            `<text x="${pad + 64}" y="${noteStartY + 12 + i * 30}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-style="italic" font-size="22">${escapeXml(nLine)}</text>`,
+        )
+        .join("\n  ");
+      noteSvg = `<rect x="${pad + 48}" y="${noteStartY - 10}" width="3" height="${barH}" fill="${tpl.accent}" />\n  ${noteTextEls}`;
+    }
+
     const metaParts = [data.bookAuthor || "Unknown Author"];
-    if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 32));
+    if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 28));
     if (showProgress && typeof data.percentage === "number") {
       metaParts.push(`${data.percentage.toFixed(1)}%`);
     }
-    const footY = pad + ch - 72;
+    const footY = pad + ch - 78;
+
+    let coverClipDef = "";
+    let coverSvg = "";
+    let textStartX = pad + 48;
+    if (effectiveShowCover && coverAsset) {
+      const covX = pad + 48;
+      const covY = footY - 12;
+      coverClipDef = `<clipPath id="coverClip"><rect x="${covX}" y="${covY}" width="46" height="64" rx="6" /></clipPath>`;
+      coverSvg = `<image href="${coverAsset.dataUrl}" x="${covX}" y="${covY}" width="46" height="64" preserveAspectRatio="xMidYMid slice" clip-path="url(#coverClip)" />
+  <rect x="${covX}" y="${covY}" width="46" height="64" rx="6" fill="none" stroke="${tpl.border}" stroke-width="1" />`;
+      textStartX = covX + 46 + 18;
+    }
 
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
   <defs>
@@ -279,16 +399,19 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
       <stop offset="0%" stop-color="${tpl.bg}" />
       <stop offset="100%" stop-color="${tpl.bgEnd || tpl.bg}" />
     </linearGradient>
+    ${coverClipDef}
   </defs>
   <rect width="${w}" height="${h}" fill="url(#bg)" />
   <rect x="${pad}" y="${pad}" width="${cw}" height="${ch}" rx="20" fill="${tpl.cardBg}" stroke="${tpl.border}" stroke-width="2" />
   <rect x="${pad + 44}" y="${pad + 48}" width="48" height="4" fill="${tpl.accent}" />
   <text x="${pad + 42}" y="${pad + 114}" fill="${tpl.accent}" font-family="Georgia, serif" font-weight="700" font-size="64">“</text>
   ${lineSvg}
-  <line x1="${pad + 48}" y1="${footY - 24}" x2="${pad + cw - 48}" y2="${footY - 24}" stroke="${tpl.border}" />
-  <text x="${pad + 48}" y="${footY + 6}" fill="${tpl.text}" font-family="Inter, sans-serif" font-weight="600" font-size="22">${escapeXml(data.bookTitle.slice(0, 56))}</text>
-  <text x="${pad + 48}" y="${footY + 34}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-size="18">${escapeXml(metaParts.join(" · "))}</text>
-  <text x="${pad + cw - 48}" y="${footY + 34}" text-anchor="end" fill="${tpl.accent}" font-family="monospace" font-weight="600" font-size="16">haread</text>
+  ${noteSvg}
+  <line x1="${pad + 48}" y1="${footY - 26}" x2="${pad + cw - 48}" y2="${footY - 26}" stroke="${tpl.border}" />
+  ${coverSvg}
+  <text x="${textStartX}" y="${footY + 12}" fill="${tpl.text}" font-family="Inter, sans-serif" font-weight="600" font-size="22">${escapeXml(data.bookTitle.slice(0, 48))}</text>
+  <text x="${textStartX}" y="${footY + 40}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-size="18">${escapeXml(metaParts.join(" · "))}</text>
+  <text x="${pad + cw - 48}" y="${footY + 40}" text-anchor="end" fill="${tpl.accent}" font-family="monospace" font-weight="600" font-size="16">haread</text>
 </svg>`;
   };
 
@@ -298,8 +421,13 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
       const canvas = renderToCanvas(scaleExport);
       const dataUrl = canvas.toDataURL("image/png");
       const base64 = dataUrl.split(",")[1] ?? "";
-      const safeName = data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "quote";
-      const saved = await saveBinaryExport(`${safeName}_quote.png`, "png", base64);
+      const safeName =
+        data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "quote";
+      const saved = await saveBinaryExport(
+        `${safeName}_quote.png`,
+        "png",
+        base64,
+      );
       if (saved) {
         onStatus?.(`Kartu kutipan PNG (${scaleExport}x) berhasil disimpan.`);
       }
@@ -313,8 +441,13 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
     try {
       const svg = buildSvgString();
       const base64 = btoa(unescape(encodeURIComponent(svg)));
-      const safeName = data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "quote";
-      const saved = await saveBinaryExport(`${safeName}_quote.svg`, "svg", base64);
+      const safeName =
+        data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "quote";
+      const saved = await saveBinaryExport(
+        `${safeName}_quote.svg`,
+        "svg",
+        base64,
+      );
       if (saved) {
         onStatus?.("Kartu kutipan SVG vektor berhasil disimpan.");
       }
@@ -335,10 +468,14 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
         onStatus?.("Gambar kartu kutipan disalin ke clipboard.");
         return;
       }
-      await navigator.clipboard.writeText(`“${data.quote}” — ${data.bookTitle}`);
+      await navigator.clipboard.writeText(
+        `“${data.quote}” — ${data.bookTitle}`,
+      );
       onStatus?.("Teks kutipan disalin ke clipboard.");
     } catch {
-      await navigator.clipboard.writeText(`“${data.quote}” — ${data.bookTitle}`);
+      await navigator.clipboard.writeText(
+        `“${data.quote}” — ${data.bookTitle}`,
+      );
       onStatus?.("Teks kutipan disalin ke clipboard.");
     }
   };
@@ -361,7 +498,9 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
           className="flex h-11 shrink-0 items-center justify-between border-b px-4 text-xs"
           style={{ borderColor: "var(--hr-border)" }}
         >
-          <span className="font-semibold">Studio Kartu Kutipan (Quote Card)</span>
+          <span className="font-semibold">
+            Studio Kartu Kutipan (Quote Card)
+          </span>
           <button
             type="button"
             onClick={onClose}
@@ -429,24 +568,34 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
                 </div>
 
                 <div
-                  className="mt-4 flex items-end justify-between border-t pt-3"
+                  className="mt-4 flex items-center justify-between gap-2.5 border-t pt-3"
                   style={{ borderColor: tpl.border }}
                 >
-                  <div className="min-w-0">
-                    <div
-                      className="truncate text-xs font-semibold"
-                      style={{ color: tpl.text }}
-                    >
-                      {data.bookTitle}
-                    </div>
-                    <div
-                      className="truncate text-[10px]"
-                      style={{ color: tpl.muted }}
-                    >
-                      {data.bookAuthor || "Unknown Author"}
-                      {showProgress && typeof data.percentage === "number"
-                        ? ` · ${data.percentage.toFixed(1)}%`
-                        : ""}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {effectiveShowCover && coverAsset && (
+                      <img
+                        src={coverAsset.dataUrl}
+                        alt={data.bookTitle}
+                        className="h-11 w-8 shrink-0 rounded object-cover border"
+                        style={{ borderColor: tpl.border }}
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div
+                        className="truncate text-xs font-semibold"
+                        style={{ color: tpl.text }}
+                      >
+                        {data.bookTitle}
+                      </div>
+                      <div
+                        className="truncate text-[10px]"
+                        style={{ color: tpl.muted }}
+                      >
+                        {data.bookAuthor || "Unknown Author"}
+                        {showProgress && typeof data.percentage === "number"
+                          ? ` · ${data.percentage.toFixed(1)}%`
+                          : ""}
+                      </div>
                     </div>
                   </div>
                   <span
@@ -505,24 +654,32 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
                   Rasio Aspek
                 </div>
                 <div className="grid grid-cols-4 gap-1">
-                  {(["1:1", "4:5", "16:9", "auto"] as AspectRatioId[]).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setAspect(r)}
-                      className="rounded border py-1 text-[10px]"
-                      style={{
-                        backgroundColor:
-                          aspect === r ? "var(--hr-selected)" : "var(--hr-bg)",
-                        borderColor:
-                          aspect === r ? "var(--hr-accent)" : "var(--hr-border)",
-                        color:
-                          aspect === r ? "var(--hr-accent)" : "var(--hr-text-muted)",
-                      }}
-                    >
-                      {r}
-                    </button>
-                  ))}
+                  {(["1:1", "4:5", "16:9", "auto"] as AspectRatioId[]).map(
+                    (r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setAspect(r)}
+                        className="rounded border py-1 text-[10px]"
+                        style={{
+                          backgroundColor:
+                            aspect === r
+                              ? "var(--hr-selected)"
+                              : "var(--hr-bg)",
+                          borderColor:
+                            aspect === r
+                              ? "var(--hr-accent)"
+                              : "var(--hr-border)",
+                          color:
+                            aspect === r
+                              ? "var(--hr-accent)"
+                              : "var(--hr-text-muted)",
+                        }}
+                      >
+                        {r}
+                      </button>
+                    ),
+                  )}
                 </div>
               </div>
 
@@ -534,6 +691,17 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
                       type="checkbox"
                       checked={showNote}
                       onChange={(e) => setShowNote(e.target.checked)}
+                      className="accent-[var(--hr-accent)]"
+                    />
+                  </label>
+                )}
+                {coverAsset && (
+                  <label className="flex cursor-pointer items-center justify-between">
+                    <span>Tampilkan Sampul Buku</span>
+                    <input
+                      type="checkbox"
+                      checked={showCover}
+                      onChange={(e) => setShowCover(e.target.checked)}
                       className="accent-[var(--hr-accent)]"
                     />
                   </label>

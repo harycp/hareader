@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
+  AlertTriangle,
   BarChart3,
   BookMarked,
   BookOpen,
@@ -28,7 +29,14 @@ import { NotesWorkspace } from "./components/library/NotesWorkspace";
 import { SettingsPanel } from "./components/library/SettingsPanel";
 import { StatsDashboard } from "./components/library/StatsDashboard";
 import { ReaderWorkspace } from "./components/reader/ReaderWorkspace";
-import { buildHareadUrl, isTauriRuntime } from "./lib/tauri";
+import {
+  type HdzInspectReport,
+  buildHareadUrl,
+  importBookHdzPath,
+  inspectBookHdzPath,
+  isTauriRuntime,
+  pickAndInspectHdz,
+} from "./lib/tauri";
 import { type NavSection, useHareadStore } from "./store/useHareadStore";
 
 const SUPPORTED_DROP_EXTENSIONS = new Set([
@@ -182,6 +190,79 @@ export function App() {
   const [creatingShelf, setCreatingShelf] = useState(false);
   const [newShelfName, setNewShelfName] = useState("");
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [pendingHdzConflicts, setPendingHdzConflicts] = useState<
+    HdzInspectReport[]
+  >([]);
+  const [resolvingHdz, setResolvingHdz] = useState(false);
+
+  const activeHdzConflict = pendingHdzConflicts[0] ?? null;
+
+  const inspectAndImportHdzList = useCallback(
+    async (paths: string[]) => {
+      for (const path of paths) {
+        try {
+          const report = await inspectBookHdzPath(path);
+          if (report.existing_book_id) {
+            setPendingHdzConflicts((prev) => [...prev, report]);
+          } else {
+            const rep = await importBookHdzPath(report.source_path, "merge");
+            await refreshLibrary();
+            setStatusMessage(
+              `Paket .hdz "${report.book_title}" diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
+            );
+          }
+        } catch (err) {
+          setStatusMessage(`Gagal memeriksa paket .hdz: ${String(err)}`);
+        }
+      }
+    },
+    [refreshLibrary, setStatusMessage],
+  );
+
+  const handlePickAndImportHdz = useCallback(async () => {
+    try {
+      const report = await pickAndInspectHdz();
+      if (!report) return;
+      if (report.existing_book_id) {
+        setPendingHdzConflicts((prev) => [...prev, report]);
+        return;
+      }
+      const rep = await importBookHdzPath(report.source_path, "merge");
+      await refreshLibrary();
+      setStatusMessage(
+        `Paket .hdz "${report.book_title}" diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
+      );
+    } catch (err) {
+      setStatusMessage(`Gagal mengimpor paket .hdz: ${String(err)}`);
+    }
+  }, [refreshLibrary, setStatusMessage]);
+
+  const handleResolveHdzConflict = useCallback(
+    async (policy: "merge" | "skip") => {
+      const current = pendingHdzConflicts[0];
+      if (!current || resolvingHdz) return;
+      setResolvingHdz(true);
+      try {
+        const rep = await importBookHdzPath(current.source_path, policy);
+        await refreshLibrary();
+        if (rep.skipped_book) {
+          setStatusMessage(
+            `Impor paket .hdz "${current.book_title}" dilewati (duplikat MD5).`,
+          );
+        } else {
+          setStatusMessage(
+            `Paket .hdz digabungkan: +${rep.imported_notes} catatan, +${rep.imported_bookmarks} bookmark, +${rep.imported_vocab} kosakata (${rep.skipped_duplicates} duplikat dilewati).`,
+          );
+        }
+      } catch (err) {
+        setStatusMessage(`Gagal mengimpor paket .hdz: ${String(err)}`);
+      } finally {
+        setPendingHdzConflicts((prev) => prev.slice(1));
+        setResolvingHdz(false);
+      }
+    },
+    [pendingHdzConflicts, refreshLibrary, resolvingHdz, setStatusMessage],
+  );
 
   useEffect(() => {
     void bootstrap();
@@ -205,7 +286,18 @@ export function App() {
           setIsDraggingFiles(false);
           const supported = filterSupportedDropPaths(payload.paths);
           if (supported.length > 0) {
-            void importPaths(supported);
+            const hdzPaths = supported.filter((p) =>
+              p.toLowerCase().endsWith(".hdz"),
+            );
+            const regularPaths = supported.filter(
+              (p) => !p.toLowerCase().endsWith(".hdz"),
+            );
+            if (regularPaths.length > 0) {
+              void importPaths(regularPaths);
+            }
+            if (hdzPaths.length > 0) {
+              void inspectAndImportHdzList(hdzPaths);
+            }
           } else if (payload.paths.length > 0) {
             setStatusMessage(
               "Format file tidak didukung. Gunakan EPUB, PDF, CBZ/CBT/CB7, TXT, MD, HTML, MHTML, FB2, atau HDZ.",
@@ -228,7 +320,7 @@ export function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [importPaths, setStatusMessage]);
+  }, [importPaths, inspectAndImportHdzList, setStatusMessage]);
 
   useEffect(() => {
     if (!statusMessage) return;
@@ -491,7 +583,10 @@ export function App() {
 
       {/* Active Book Tab OR Library Split Workspace */}
       {activeBookTab ? (
-        <ReaderWorkspace tab={activeBookTab} />
+        <ReaderWorkspace
+          tab={activeBookTab}
+          webSearchUrl={settings.web_search_url}
+        />
       ) : (
         <div className="flex min-h-0 flex-1">
           {sidebarOpen && (
@@ -704,6 +799,7 @@ export function App() {
               <NotesWorkspace
                 books={books}
                 globalTags={settings.note_tags}
+                protocolOrigin={protocolOrigin}
                 onAddGlobalTag={addGlobalNoteTag}
                 onJumpToLocation={(bid, target) =>
                   void openBookAtLocation(bid, target)
@@ -977,7 +1073,117 @@ export function App() {
         </div>
       </footer>
 
-      <CommandPalette />
+      {/* .hdz MD5 Collision Conflict Resolution Modal */}
+      {activeHdzConflict && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() =>
+            !resolvingHdz && setPendingHdzConflicts((prev) => prev.slice(1))
+          }
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-lg border shadow-2xl"
+            style={{
+              backgroundColor: "var(--hr-elevated)",
+              borderColor: "var(--hr-border)",
+              color: "var(--hr-text)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-center justify-between border-b px-4 py-3"
+              style={{ borderColor: "var(--hr-border)" }}
+            >
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <AlertTriangle
+                  className="h-4 w-4"
+                  style={{ color: "var(--hr-amber)" }}
+                />
+                <span>Duplikat Buku Terdeteksi (.hdz)</span>
+              </div>
+              <button
+                type="button"
+                disabled={resolvingHdz}
+                onClick={() => setPendingHdzConflicts((prev) => prev.slice(1))}
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="space-y-2.5 px-4 py-3 text-xs">
+              <p style={{ color: "var(--hr-text-muted)" }}>
+                Buku{" "}
+                <strong style={{ color: "var(--hr-text)" }}>
+                  “{activeHdzConflict.book_title}”
+                </strong>{" "}
+                sudah ada di LocalVault dengan sidik jari MD5 yang sama (
+                <span className="font-mono-hr">
+                  {activeHdzConflict.existing_book_title ||
+                    activeHdzConflict.book_title}
+                </span>
+                ).
+              </p>
+              <div
+                className="rounded border p-2.5 text-[11px]"
+                style={{
+                  backgroundColor: "var(--hr-bg)",
+                  borderColor: "var(--hr-border-subtle)",
+                  color: "var(--hr-text-muted)",
+                }}
+              >
+                Isi paket: <strong>{activeHdzConflict.notes_count}</strong>{" "}
+                catatan/sorotan,{" "}
+                <strong>{activeHdzConflict.bookmarks_count}</strong> bookmark,{" "}
+                <strong>{activeHdzConflict.vocab_count}</strong> kosakata.
+              </div>
+              <p
+                className="text-[11px]"
+                style={{ color: "var(--hr-text-faint)" }}
+              >
+                Pilih <strong>Gabungkan (Merge)</strong> untuk menggabungkan
+                anotasi/bookmark/kosakata tanpa duplikasi, atau{" "}
+                <strong>Lewati (Skip)</strong> untuk membatalkan impor paket
+                ini.
+              </p>
+            </div>
+            <div
+              className="flex items-center justify-end gap-2 border-t px-4 py-2.5 text-xs"
+              style={{ borderColor: "var(--hr-border)" }}
+            >
+              <button
+                type="button"
+                disabled={resolvingHdz}
+                onClick={() => void handleResolveHdzConflict("skip")}
+                className="rounded border px-3 py-1.5 font-medium disabled:opacity-50"
+                style={{
+                  backgroundColor: "var(--hr-surface)",
+                  borderColor: "var(--hr-border)",
+                  color: "var(--hr-text-muted)",
+                }}
+              >
+                Lewati (Skip)
+              </button>
+              <button
+                type="button"
+                disabled={resolvingHdz}
+                onClick={() => void handleResolveHdzConflict("merge")}
+                className="rounded border px-3 py-1.5 font-medium disabled:opacity-50"
+                style={{
+                  backgroundColor: "var(--hr-selected)",
+                  borderColor: "var(--hr-accent)",
+                  color: "var(--hr-accent)",
+                }}
+              >
+                {resolvingHdz ? "Menggabungkan..." : "Gabungkan (Merge)"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CommandPalette
+        onRequestImportHdz={() => void handlePickAndImportHdz()}
+      />
     </div>
   );
 }

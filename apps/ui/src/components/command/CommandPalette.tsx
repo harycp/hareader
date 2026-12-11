@@ -24,7 +24,11 @@ interface CommandItem {
   run: () => void;
 }
 
-export function CommandPalette() {
+interface CommandPaletteProps {
+  onRequestImportHdz?: () => void;
+}
+
+export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
   const commandPaletteOpen = useHareadStore((s) => s.commandPaletteOpen);
   const books = useHareadStore((s) => s.books);
   const setCommandPaletteOpen = useHareadStore((s) => s.setCommandPaletteOpen);
@@ -43,7 +47,8 @@ export function CommandPalette() {
     const base: CommandItem[] = [
       {
         id: "import-books",
-        label: "Import Buku ke LocalVault (EPUB, PDF, CBZ, TXT, MD, HTML, FB2, HDZ)",
+        label:
+          "Import Buku ke LocalVault (EPUB, PDF, CBZ, TXT, MD, HTML, FB2, HDZ)",
         category: "Pustaka",
         shortcut: "Ctrl+O",
         icon: <FilePlus2 className="h-3.5 w-3.5" />,
@@ -79,11 +84,15 @@ export function CommandPalette() {
         category: "Pustaka",
         icon: <Package className="h-3.5 w-3.5" />,
         run: () => {
+          if (onRequestImportHdz) {
+            onRequestImportHdz();
+            return;
+          }
           void pickAndImportHdz().then((rep) => {
             if (rep) {
               void refreshLibrary();
               setStatusMessage(
-                `Paket .hdz diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark).`,
+                `Paket .hdz diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
               );
             }
           });
@@ -147,6 +156,7 @@ export function CommandPalette() {
   }, [
     books,
     importViaDialog,
+    onRequestImportHdz,
     openBookInTab,
     setActiveNav,
     refreshLibrary,

@@ -10,12 +10,12 @@ use chrono::Utc;
 use directories::ProjectDirs;
 use haread_formats::{BookSearchMatch, SectionPayload, render_note_content_safe};
 use haread_models::{
-    Book, BookStyleOverride, Bookmark, CustomFont, ImportReport, Note, NoteContentFormat,
-    NoteFilter, PdfInkPage, ReadingProgress, ReadingStatsSummary, Shelf, SnapshotInfo, TextRule,
-    UserSettings,
+    Book, BookStyleOverride, Bookmark, CustomFont, HdzInspectReport, ImportReport, Note,
+    NoteContentFormat, NoteFilter, PdfInkPage, ReadingProgress, ReadingStatsSummary, Shelf,
+    SnapshotInfo, TextRule, UserSettings,
 };
 use haread_services::{AiProviderPreset, default_free_ai_presets};
-use haread_storage::StorageEngine;
+use haread_storage::{HdzConflictPolicy, StorageEngine};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -568,10 +568,18 @@ fn get_reading_stats(
     today_ymd: String,
     range_days: Option<u32>,
     book_id: Option<String>,
+    custom_start_ymd: Option<String>,
+    custom_end_ymd: Option<String>,
 ) -> Result<ReadingStatsSummary, String> {
     state
         .storage
-        .get_reading_stats(&today_ymd, range_days.unwrap_or(30), book_id.as_deref())
+        .get_reading_stats_with_range(
+            &today_ymd,
+            range_days.unwrap_or(30),
+            custom_start_ymd.as_deref(),
+            custom_end_ymd.as_deref(),
+            book_id.as_deref(),
+        )
         .map_err(|e| e.to_string())
 }
 
@@ -734,10 +742,10 @@ async fn export_book_hdz(
 }
 
 #[tauri::command]
-async fn pick_and_import_hdz(
+async fn pick_and_inspect_hdz(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<Option<ImportReport>, String> {
+) -> Result<Option<HdzInspectReport>, String> {
     let picked = app
         .dialog()
         .file()
@@ -754,7 +762,65 @@ async fn pick_and_import_hdz(
 
     state
         .storage
-        .import_book_hdz(path)
+        .inspect_book_hdz(path)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn inspect_book_hdz_path(
+    state: State<'_, AppState>,
+    source_path: String,
+) -> Result<HdzInspectReport, String> {
+    state
+        .storage
+        .inspect_book_hdz(std::path::Path::new(&source_path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_book_hdz_path(
+    state: State<'_, AppState>,
+    source_path: String,
+    conflict_policy: Option<String>,
+) -> Result<ImportReport, String> {
+    let policy = conflict_policy
+        .as_deref()
+        .map(HdzConflictPolicy::parse)
+        .unwrap_or_default();
+    state
+        .storage
+        .import_book_hdz_with_policy(std::path::Path::new(&source_path), policy)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pick_and_import_hdz(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    conflict_policy: Option<String>,
+) -> Result<Option<ImportReport>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Impor Paket Portabel .hdz")
+        .add_filter("haread Book Archive", &["hdz"])
+        .blocking_pick_file();
+
+    let Some(fp) = picked else {
+        return Ok(None);
+    };
+    let Some(path) = fp.as_path() else {
+        return Ok(None);
+    };
+
+    let policy = conflict_policy
+        .as_deref()
+        .map(HdzConflictPolicy::parse)
+        .unwrap_or_default();
+    state
+        .storage
+        .import_book_hdz_with_policy(path, policy)
         .map(Some)
         .map_err(|e| e.to_string())
 }
@@ -955,6 +1021,9 @@ pub fn run() {
             pick_and_import_annotations,
             save_binary_export,
             export_book_hdz,
+            pick_and_inspect_hdz,
+            inspect_book_hdz_path,
+            import_book_hdz_path,
             pick_and_import_hdz,
             list_snapshots,
             create_snapshot,

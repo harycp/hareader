@@ -103,6 +103,10 @@ fn default_select_action() -> String {
     "popover".to_string()
 }
 
+fn default_web_search_url() -> String {
+    "https://www.google.com/search?q={query}".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReaderTypography {
     pub font_family: String,
@@ -143,16 +147,19 @@ pub struct ReaderTypography {
     pub reading_ruler_opacity: f32,
     #[serde(default)]
     pub paragraph_focus: bool,
+    /// Optional Zen Card overlay mode when `paragraph_focus` is enabled.
+    #[serde(default)]
+    pub paragraph_focus_zen_card: bool,
     #[serde(default = "default_rsvp_wpm")]
     pub rsvp_wpm: u32,
     #[serde(default = "default_auto_scroll_speed")]
     pub auto_scroll_speed: f32,
-    /// `"none"` | `"s2t"` | `"t2s"` | `"s2tw"` | `"s2hk"`.
+    /// `"none"` | `"s2t"` | `"t2s"` | `"s2tw"` | `"s2twp"` | `"s2hk"`.
     #[serde(default = "default_zh_convert")]
     pub zh_convert: String,
     #[serde(default)]
     pub text_color: TextColorConfig,
-    /// `"popover"` | `"highlight"` | `"note"` | `"copy"`.
+    /// `"popover"` | `"highlight"` | `"note"` | `"copy"` | `"search"`.
     #[serde(default = "default_select_action")]
     pub select_action: String,
 }
@@ -184,6 +191,7 @@ impl Default for ReaderTypography {
             reading_ruler_mode: "stepped".to_string(),
             reading_ruler_opacity: 0.45,
             paragraph_focus: false,
+            paragraph_focus_zen_card: false,
             rsvp_wpm: 320,
             auto_scroll_speed: 42.0,
             zh_convert: "none".to_string(),
@@ -252,6 +260,9 @@ pub struct UserSettings {
     pub custom_book_css: String,
     #[serde(default)]
     pub note_tags: Vec<String>,
+    /// URL template for external web search (uses `{query}` placeholder).
+    #[serde(default = "default_web_search_url")]
+    pub web_search_url: String,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -273,6 +284,7 @@ impl Default for UserSettings {
                 "Ide".to_string(),
                 "Riset".to_string(),
             ],
+            web_search_url: default_web_search_url(),
             updated_at: Utc::now(),
         }
     }

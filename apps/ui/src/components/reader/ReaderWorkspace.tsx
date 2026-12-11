@@ -67,6 +67,7 @@ import {
   type TextAnchor,
   type TextRule,
   type TocNode,
+  buildHareadUrl,
   createBookmark,
   deleteBookStyleOverride,
   deleteBookmark,
@@ -100,6 +101,7 @@ import { TypographyInspector } from "./TypographyInspector";
 
 interface ReaderWorkspaceProps {
   tab: OpenBookTab;
+  webSearchUrl?: string;
 }
 
 type LeftPanelTab = "toc" | "search" | "bookmarks" | "notes";
@@ -149,10 +151,12 @@ function measureContentColumnCount(
   return Math.max(1, Math.round((contentSpan + colGap) / Math.max(colStep, 1)));
 }
 
-export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
+export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const theme = useHareadStore((s) => s.theme);
   const globalTypography = useHareadStore((s) => s.settings.typography);
   const globalNoteTags = useHareadStore((s) => s.settings.note_tags);
+  const storeWebSearchUrl = useHareadStore((s) => s.settings.web_search_url);
+  const effectiveWebSearchUrl = webSearchUrl ?? storeWebSearchUrl;
   const customFonts = useHareadStore((s) => s.customFonts);
   const protocolOrigin = useHareadStore(
     (s) => s.appInfo?.protocol_origin ?? "http://haread.localhost",
@@ -206,6 +210,21 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
   const [autoScrollActive, setAutoScrollActive] = useState(false);
   const [sessionSeconds, setSessionSeconds] = useState(0);
   const [etaMinutes, setEtaMinutes] = useState<number | null>(null);
+  const [overlapPicker, setOverlapPicker] = useState<{
+    x: number;
+    y: number;
+    notes: Note[];
+  } | null>(null);
+  const [bookmarkFilter, setBookmarkFilter] = useState("");
+  const [bookmarkSort, setBookmarkSort] = useState<
+    "date_desc" | "date_asc" | "progress_asc" | "progress_desc"
+  >("date_desc");
+  const [noteFilter, setNoteFilter] = useState("");
+  const [noteSort, setNoteSort] = useState<
+    "date_desc" | "date_asc" | "progress_asc" | "progress_desc"
+  >("progress_asc");
+  const [zenParagraphs, setZenParagraphs] = useState<string[]>([]);
+  const [zenParagraphIndex, setZenParagraphIndex] = useState(0);
 
   // Pagination geometry state (reflowable single / double modes)
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>(
@@ -222,6 +241,8 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const resolvedHighlightsRef = useRef<ResolvedHighlightEntry[]>([]);
   const trackerRef = useRef<ActiveReadingTracker | null>(null);
+  const savingSelectionRef = useRef(false);
+  const zenBlocksRef = useRef<HTMLElement[]>([]);
 
   const saveTimerRef = useRef<number | null>(null);
   const cancelAnimRef = useRef<(() => void) | null>(null);
@@ -441,6 +462,11 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
     setSearchResults([]);
     setActiveSearchQuery("");
     setSelectionState(null);
+    setOverlapPicker(null);
+    setBookmarkFilter("");
+    setNoteFilter("");
+    setZenParagraphs([]);
+    setZenParagraphIndex(0);
     setFootnote(null);
     setEditingNote(null);
     setReturnBanner(null);
@@ -820,28 +846,43 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
     return () => cancelAnimationFrame(raf);
   }, [currentPage, scrollRatio, stageSize, refreshNoteBadges]);
 
-  // In-Place Paragraph Focus Mode: highlight active hovered/clicked block
+  // In-Place Paragraph Focus Mode + Zen Card paragraph tracking
   useEffect(() => {
     const prose = proseRef.current;
-    if (!prose || !isReflowable || !typography.paragraph_focus) return;
+    if (!prose || !isReflowable || !typography.paragraph_focus) {
+      zenBlocksRef.current = [];
+      setZenParagraphs([]);
+      setZenParagraphIndex(0);
+      return;
+    }
 
     const blocks = Array.from(
       prose.querySelectorAll<HTMLElement>("p, blockquote, li"),
-    );
-    if (blocks.length === 0) return;
+    ).filter((b) => (b.textContent ?? "").trim().length > 0);
+    zenBlocksRef.current = blocks;
+    setZenParagraphs(blocks.map((b) => (b.textContent ?? "").trim()));
+    if (blocks.length === 0) {
+      setZenParagraphIndex(0);
+      return;
+    }
 
-    const setActiveBlock = (target: HTMLElement) => {
+    const setActiveBlock = (target: HTMLElement, idx?: number) => {
       blocks.forEach((b) => b.classList.remove("hr-focus-active"));
       target.classList.add("hr-focus-active");
+      const resolvedIdx = idx ?? blocks.indexOf(target);
+      if (resolvedIdx >= 0) {
+        setZenParagraphIndex(resolvedIdx);
+      }
     };
-    setActiveBlock(blocks[0]);
+    setActiveBlock(blocks[0], 0);
 
     const onOver = (e: MouseEvent) => {
       const hit = (e.target as HTMLElement | null)?.closest(
         "p, blockquote, li",
       ) as HTMLElement | null;
       if (hit && prose.contains(hit)) {
-        setActiveBlock(hit);
+        const idx = blocks.indexOf(hit);
+        if (idx >= 0) setActiveBlock(hit, idx);
       }
     };
     prose.addEventListener("mouseover", onOver);
@@ -850,6 +891,22 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
       blocks.forEach((b) => b.classList.remove("hr-focus-active"));
     };
   }, [isReflowable, sectionPayload, typography.paragraph_focus]);
+
+  const stepZenParagraph = useCallback(
+    (delta: number) => {
+      const blocks = zenBlocksRef.current;
+      if (blocks.length === 0) return;
+      setZenParagraphIndex((prev) => {
+        const next = Math.max(0, Math.min(blocks.length - 1, prev + delta));
+        blocks.forEach((b, i) =>
+          b.classList.toggle("hr-focus-active", i === next),
+        );
+        revealDomTarget(blocks[next], true);
+        return next;
+      });
+    },
+    [revealDomTarget],
+  );
 
   // Smooth rAF delta-time Auto-Scroll engine (auto-pauses on hidden tab/selection/popovers & auto-advances chapter)
   useEffect(() => {
@@ -1044,6 +1101,7 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
     pageMetrics.stride,
     pageMetrics.viewportHeight,
     typography.font_family,
+    typography.sub_font_family,
     typography.font_size_px,
     typography.line_height,
     typography.letter_spacing_px,
@@ -1236,7 +1294,22 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
     typography.view_mode,
   ]);
 
-  // Save a highlight/note from the active selection (Reflowable or PDF)
+  const openWebSearch = useCallback(
+    (query: string) => {
+      const clean = query.trim();
+      if (!clean) return;
+      const template =
+        effectiveWebSearchUrl?.trim() ||
+        "https://www.google.com/search?q={query}";
+      const url = template.includes("{query}")
+        ? template.replace("{query}", encodeURIComponent(clean))
+        : `${template}${encodeURIComponent(clean)}`;
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+    [effectiveWebSearchUrl],
+  );
+
+  // Save a highlight/note from the active selection (Reflowable or PDF) with single-flight lock
   const persistSelectionAsNote = useCallback(
     async (
       sel: ActiveSelectionState,
@@ -1244,46 +1317,52 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
       colorHex: string,
       openEditorAfter: boolean,
     ) => {
-      const chapterIdx =
-        sel.mode === "pdf" ? (sel.pageIndex ?? currentSection) : currentSection;
-      const chapterTitle =
-        sel.mode === "pdf"
-          ? `Halaman ${chapterIdx + 1}`
-          : (session.sections[chapterIdx]?.title ?? `Bagian ${chapterIdx + 1}`);
-      const rangeJson =
-        sel.mode === "pdf"
-          ? JSON.stringify(sel.pdfRange)
-          : JSON.stringify(sel.textAnchor);
-      const now = new Date().toISOString();
+      if (savingSelectionRef.current) return;
+      savingSelectionRef.current = true;
+      try {
+        const chapterIdx =
+          sel.mode === "pdf" ? (sel.pageIndex ?? currentSection) : currentSection;
+        const chapterTitle =
+          sel.mode === "pdf"
+            ? `Halaman ${chapterIdx + 1}`
+            : (session.sections[chapterIdx]?.title ?? `Bagian ${chapterIdx + 1}`);
+        const rangeJson =
+          sel.mode === "pdf"
+            ? JSON.stringify(sel.pdfRange)
+            : JSON.stringify(sel.textAnchor);
+        const now = new Date().toISOString();
 
-      const saved = await upsertNote({
-        id: "",
-        book_id: bookId,
-        user_id: null,
-        chapter_title: chapterTitle,
-        chapter_index: chapterIdx,
-        quote_text: sel.anchor.text,
-        cfi: sel.textAnchor?.cfi_range ?? null,
-        range_json: rangeJson,
-        note_content: "",
-        content_format: "text",
-        percentage: computedProgressPct,
-        highlight_style: style,
-        color_hex: colorHex,
-        tags: [],
-        created_at: now,
-        updated_at: now,
-        deleted_at: null,
-      });
+        const saved = await upsertNote({
+          id: "",
+          book_id: bookId,
+          user_id: null,
+          chapter_title: chapterTitle,
+          chapter_index: chapterIdx,
+          quote_text: sel.anchor.text,
+          cfi: sel.textAnchor?.cfi_range ?? null,
+          range_json: rangeJson,
+          note_content: "",
+          content_format: "text",
+          percentage: computedProgressPct,
+          highlight_style: style,
+          color_hex: colorHex,
+          tags: [],
+          created_at: now,
+          updated_at: now,
+          deleted_at: null,
+        });
 
-      window.getSelection()?.removeAllRanges();
-      setSelectionState(null);
-      setBookNotes((prev) => [...prev, saved]);
-      if (openEditorAfter) {
-        setEditingNote(saved);
-        setInspectorOpen(false);
-      } else {
-        setStatusMessage("Sorotan disimpan.");
+        window.getSelection()?.removeAllRanges();
+        setSelectionState(null);
+        setBookNotes((prev) => [...prev, saved]);
+        if (openEditorAfter) {
+          setEditingNote(saved);
+          setInspectorOpen(false);
+        } else {
+          setStatusMessage("Sorotan disimpan.");
+        }
+      } finally {
+        savingSelectionRef.current = false;
       }
     },
     [
@@ -1342,12 +1421,19 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
       void persistSelectionAsNote(selPayload, "background", "#FEF3CD", true);
       return;
     }
+    if (typography.select_action === "search") {
+      openWebSearch(text);
+      window.getSelection()?.removeAllRanges();
+      return;
+    }
 
     setFootnote(null);
+    setOverlapPicker(null);
     setSelectionState(selPayload);
   }, [
     currentSection,
     isReflowable,
+    openWebSearch,
     persistSelectionAsNote,
     setStatusMessage,
     typography.select_action,
@@ -1375,9 +1461,18 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
         void persistSelectionAsNote(selPayload, "background", "#FEF3CD", true);
         return;
       }
+      if (typography.select_action === "search") {
+        openWebSearch(payload.text);
+        return;
+      }
       setSelectionState(selPayload);
     },
-    [persistSelectionAsNote, setStatusMessage, typography.select_action],
+    [
+      openWebSearch,
+      persistSelectionAsNote,
+      setStatusMessage,
+      typography.select_action,
+    ],
   );
 
   // Keyboard shortcuts: Page stepping + Ctrl+F search + Ctrl+D bookmark + Escape dismiss
@@ -1400,6 +1495,10 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
       if (e.key === "Escape") {
         setSelectionState(null);
         setFootnote(null);
+        setOverlapPicker(null);
+        if (typography.paragraph_focus && typography.paragraph_focus_zen_card) {
+          handlePatchTypography({ paragraph_focus_zen_card: false });
+        }
       }
 
       const target = e.target as HTMLElement | null;
@@ -1413,6 +1512,24 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
       }
 
       if (rsvpState) return;
+
+      if (
+        isReflowable &&
+        typography.paragraph_focus &&
+        typography.paragraph_focus_zen_card &&
+        zenParagraphs.length > 0
+      ) {
+        if (e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === " ") {
+          e.preventDefault();
+          stepZenParagraph(1);
+          return;
+        }
+        if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          stepZenParagraph(-1);
+          return;
+        }
+      }
 
       if (e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
@@ -1440,6 +1557,7 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    handlePatchTypography,
     handleToggleBookmark,
     isPaginated,
     isReflowable,
@@ -1447,6 +1565,10 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
     nextStep,
     prevStep,
     rsvpState,
+    stepZenParagraph,
+    typography.paragraph_focus,
+    typography.paragraph_focus_zen_card,
+    zenParagraphs.length,
   ]);
 
   // Debounced full-text in-book search via Rust backend
@@ -1539,17 +1661,27 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
       const sel = window.getSelection()?.toString();
       if (sel && sel.length > 0) return;
 
-      // Hit-test active zero-DOM CSS.highlights (shortest/innermost highlight wins)
+      // Hit-test active zero-DOM CSS.highlights (disambiguate overlapping highlights when > 1)
       const hits = hitTestHighlights(
         resolvedHighlightsRef.current,
         e.clientX,
         e.clientY,
       );
-      if (hits.length > 0) {
+      if (hits.length > 1) {
+        setOverlapPicker({
+          x: e.clientX,
+          y: e.clientY,
+          notes: hits.map((h) => h.note),
+        });
+        return;
+      }
+      if (hits.length === 1) {
+        setOverlapPicker(null);
         setEditingNote(hits[0].note);
         setInspectorOpen(false);
         return;
       }
+      setOverlapPicker(null);
 
       // Subtle left/right edge click page turning in paginated mode
       if (!isPaginated || !stageRef.current) return;
@@ -1839,7 +1971,9 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
       : { direction: typography.direction === "rtl" ? "rtl" : "ltr" };
 
   const proseInlineStyle: React.CSSProperties = {
-    fontFamily: typography.font_family,
+    fontFamily: typography.sub_font_family
+      ? `${typography.font_family}, ${typography.sub_font_family}`
+      : typography.font_family,
     fontSize: `${typography.font_size_px}px`,
     lineHeight: typography.line_height,
     letterSpacing: `${typography.letter_spacing_px}px`,
@@ -1867,6 +2001,51 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
     () => bookNotes.filter((n) => n.content_format !== "ink_svg"),
     [bookNotes],
   );
+
+  const filteredBookmarks = useMemo(() => {
+    const q = bookmarkFilter.trim().toLowerCase();
+    const list = q
+      ? bookBookmarks.filter(
+          (b) =>
+            (b.label || "").toLowerCase().includes(q) ||
+            (b.chapter_title || "").toLowerCase().includes(q),
+        )
+      : [...bookBookmarks];
+    list.sort((a, b) => {
+      if (bookmarkSort === "date_asc")
+        return a.created_at.localeCompare(b.created_at);
+      if (bookmarkSort === "progress_asc") return a.percentage - b.percentage;
+      if (bookmarkSort === "progress_desc") return b.percentage - a.percentage;
+      return b.created_at.localeCompare(a.created_at);
+    });
+    return list;
+  }, [bookBookmarks, bookmarkFilter, bookmarkSort]);
+
+  const filteredBookNotes = useMemo(() => {
+    const q = noteFilter.trim().toLowerCase();
+    const list = q
+      ? visibleBookNotes.filter(
+          (n) =>
+            n.quote_text.toLowerCase().includes(q) ||
+            n.note_content.toLowerCase().includes(q) ||
+            n.chapter_title.toLowerCase().includes(q) ||
+            n.tags.some((t) => t.toLowerCase().includes(q)),
+        )
+      : [...visibleBookNotes];
+    list.sort((a, b) => {
+      if (noteSort === "date_desc")
+        return b.created_at.localeCompare(a.created_at);
+      if (noteSort === "date_asc")
+        return a.created_at.localeCompare(b.created_at);
+      if (noteSort === "progress_desc") return b.percentage - a.percentage;
+      return a.percentage - b.percentage;
+    });
+    return list;
+  }, [visibleBookNotes, noteFilter, noteSort]);
+
+  const bookCoverUrl = session.book.cover_hash
+    ? buildHareadUrl(protocolOrigin, `cover/${bookId}`)
+    : null;
 
   const etaLabel = formatEtaMinutes(etaMinutes);
 
@@ -2242,18 +2421,57 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
                 </div>
               </>
             ) : leftTab === "bookmarks" ? (
-              <div className="flex-1 overflow-y-auto p-2">
-                {bookBookmarks.length === 0 ? (
+              <>
+                <div
+                  className="space-y-1.5 border-b p-2"
+                  style={{ borderColor: "var(--hr-border-subtle)" }}
+                >
+                  <input
+                    value={bookmarkFilter}
+                    onChange={(e) => setBookmarkFilter(e.target.value)}
+                    placeholder="Filter bookmark..."
+                    className="w-full rounded border px-2 py-1 text-xs outline-none"
+                    style={{
+                      backgroundColor: "var(--hr-bg)",
+                      borderColor: "var(--hr-border)",
+                      color: "var(--hr-text)",
+                    }}
+                  />
+                  <select
+                    value={bookmarkSort}
+                    onChange={(e) =>
+                      setBookmarkSort(e.target.value as typeof bookmarkSort)
+                    }
+                    className="w-full rounded border px-1.5 py-0.5 text-[10px] outline-none"
+                    style={{
+                      backgroundColor: "var(--hr-bg)",
+                      borderColor: "var(--hr-border)",
+                      color: "var(--hr-text-muted)",
+                    }}
+                  >
+                    <option value="date_desc">Urut: Terbaru</option>
+                    <option value="date_asc">Urut: Terlama</option>
+                    <option value="progress_asc">
+                      Urut: Posisi Awal → Akhir
+                    </option>
+                    <option value="progress_desc">
+                      Urut: Posisi Akhir → Awal
+                    </option>
+                  </select>
+                </div>
+                <div className="flex-1 overflow-y-auto p-2">
+                {filteredBookmarks.length === 0 ? (
                   <div
                     className="px-2 py-6 text-center text-[11px]"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
-                    Belum ada bookmark. Tekan Ctrl+D untuk menandai posisi saat
-                    ini.
+                    {bookBookmarks.length === 0
+                      ? "Belum ada bookmark. Tekan Ctrl+D untuk menandai posisi saat ini."
+                      : "Tidak ada bookmark yang cocok."}
                   </div>
                 ) : (
                   <div className="flex flex-col gap-1.5">
-                    {bookBookmarks.map((bm) => (
+                    {filteredBookmarks.map((bm) => (
                       <div
                         key={bm.id}
                         className="group flex items-start justify-between gap-1.5 rounded border p-2 text-[11px]"
@@ -2294,20 +2512,60 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
                     ))}
                   </div>
                 )}
-              </div>
+                </div>
+              </>
             ) : (
-              <div className="flex-1 overflow-y-auto p-2">
-                {visibleBookNotes.length === 0 ? (
+              <>
+                <div
+                  className="space-y-1.5 border-b p-2"
+                  style={{ borderColor: "var(--hr-border-subtle)" }}
+                >
+                  <input
+                    value={noteFilter}
+                    onChange={(e) => setNoteFilter(e.target.value)}
+                    placeholder="Filter catatan & sorotan..."
+                    className="w-full rounded border px-2 py-1 text-xs outline-none"
+                    style={{
+                      backgroundColor: "var(--hr-bg)",
+                      borderColor: "var(--hr-border)",
+                      color: "var(--hr-text)",
+                    }}
+                  />
+                  <select
+                    value={noteSort}
+                    onChange={(e) =>
+                      setNoteSort(e.target.value as typeof noteSort)
+                    }
+                    className="w-full rounded border px-1.5 py-0.5 text-[10px] outline-none"
+                    style={{
+                      backgroundColor: "var(--hr-bg)",
+                      borderColor: "var(--hr-border)",
+                      color: "var(--hr-text-muted)",
+                    }}
+                  >
+                    <option value="progress_asc">
+                      Urut: Posisi Awal → Akhir
+                    </option>
+                    <option value="progress_desc">
+                      Urut: Posisi Akhir → Awal
+                    </option>
+                    <option value="date_desc">Urut: Terbaru</option>
+                    <option value="date_asc">Urut: Terlama</option>
+                  </select>
+                </div>
+                <div className="flex-1 overflow-y-auto p-2">
+                {filteredBookNotes.length === 0 ? (
                   <div
                     className="px-2 py-6 text-center text-[11px]"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
-                    Sorot teks pada halaman buku untuk membuat sorotan atau
-                    catatan.
+                    {visibleBookNotes.length === 0
+                      ? "Sorot teks pada halaman buku untuk membuat sorotan atau catatan."
+                      : "Tidak ada catatan yang cocok."}
                   </div>
                 ) : (
                   <div className="flex flex-col gap-1.5">
-                    {visibleBookNotes.map((note) => (
+                    {filteredBookNotes.map((note) => (
                       <div
                         key={note.id}
                         className="rounded border border-l-3 p-2 text-[11px]"
@@ -2354,7 +2612,8 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
                     ))}
                   </div>
                 )}
-              </div>
+                </div>
+              </>
             )}
           </aside>
         )}
@@ -2455,10 +2714,119 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
               active={typography.reading_ruler}
               mode={typography.reading_ruler_mode}
               opacity={typography.reading_ruler_opacity}
+              writingDirection={typography.direction}
               stageRef={stageRef}
               proseRef={proseRef}
-              layoutKey={`${currentSection}-${currentPage}-${scrollRatio.toFixed(2)}-${stageSize.width}x${stageSize.height}`}
+              layoutKey={`${currentSection}-${currentPage}-${scrollRatio.toFixed(2)}-${stageSize.width}x${stageSize.height}-${typography.direction}`}
             />
+
+            {/* Paragraph Focus Mode — Zen Card Portal */}
+            {typography.paragraph_focus &&
+              typography.paragraph_focus_zen_card &&
+              zenParagraphs.length > 0 && (
+                <div
+                  className="absolute inset-0 z-30 flex items-center justify-center p-6 backdrop-blur-xs"
+                  style={{ backgroundColor: "rgba(10, 12, 16, 0.72)" }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div
+                    className="flex max-h-[82%] w-full max-w-2xl flex-col overflow-hidden rounded-lg border shadow-2xl"
+                    style={{
+                      backgroundColor: effectivePaperColors.bg,
+                      borderColor: "var(--hr-accent)",
+                      color: effectivePaperColors.fg,
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
+                      style={{
+                        borderColor: "var(--hr-border)",
+                        backgroundColor: "var(--hr-surface)",
+                        color: "var(--hr-text-muted)",
+                      }}
+                    >
+                      <span className="font-mono-hr font-medium">
+                        Kartu Fokus Zen · Paragraf{" "}
+                        {Math.min(zenParagraphIndex + 1, zenParagraphs.length)}{" "}
+                        / {zenParagraphs.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePatchTypography({
+                            paragraph_focus_zen_card: false,
+                          })
+                        }
+                        className="flex items-center gap-1 rounded border px-2 py-0.5 text-[10px]"
+                        style={{
+                          borderColor: "var(--hr-border)",
+                          color: "var(--hr-text)",
+                        }}
+                      >
+                        <X className="h-3 w-3" />
+                        <span>Tutup (Esc)</span>
+                      </button>
+                    </div>
+                    <div
+                      className="flex-1 overflow-y-auto px-8 py-7"
+                      style={{
+                        fontFamily: proseInlineStyle.fontFamily,
+                        fontSize: `${Math.min(typography.font_size_px + 2, 34)}px`,
+                        lineHeight: Math.max(typography.line_height, 1.65),
+                        letterSpacing: proseInlineStyle.letterSpacing,
+                        textAlign: proseInlineStyle.textAlign,
+                      }}
+                    >
+                      {
+                        zenParagraphs[
+                          Math.min(zenParagraphIndex, zenParagraphs.length - 1)
+                        ]
+                      }
+                    </div>
+                    <div
+                      className="flex items-center justify-between border-t px-4 py-2 text-[11px]"
+                      style={{
+                        borderColor: "var(--hr-border)",
+                        backgroundColor: "var(--hr-surface)",
+                        color: "var(--hr-text-muted)",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        disabled={zenParagraphIndex <= 0}
+                        onClick={() => stepZenParagraph(-1)}
+                        className="flex items-center gap-1 rounded border px-2.5 py-1 disabled:opacity-40"
+                        style={{
+                          backgroundColor: "var(--hr-bg)",
+                          borderColor: "var(--hr-border)",
+                          color: "var(--hr-text)",
+                        }}
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <span>Sebelumnya (↑)</span>
+                      </button>
+                      <span className="truncate px-2 text-[10px]">
+                        {session.sections[currentSection]?.title ??
+                          `Bagian ${currentSection + 1}`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={zenParagraphIndex >= zenParagraphs.length - 1}
+                        onClick={() => stepZenParagraph(1)}
+                        className="flex items-center gap-1 rounded border px-2.5 py-1 disabled:opacity-40"
+                        style={{
+                          backgroundColor: "var(--hr-bg)",
+                          borderColor: "var(--hr-border)",
+                          color: "var(--hr-text)",
+                        }}
+                      >
+                        <span>Berikutnya (↓)</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
             {/* Floating Return Banner after TOC / Footnote / Cross-Link Jump */}
             {returnBanner && (
@@ -2641,6 +3009,7 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
                 bookAuthor: session.metadata.author,
                 chapterTitle: n.chapter_title,
                 percentage: n.percentage,
+                coverUrl: bookCoverUrl,
               })
             }
             onClose={() => setEditingNote(null)}
@@ -2750,6 +3119,7 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
                 session.sections[currentSection]?.title ??
                 `Bagian ${currentSection + 1}`,
               percentage: computedProgressPct,
+              coverUrl: bookCoverUrl,
             });
           }}
           onSearchInBook={
@@ -2764,14 +3134,91 @@ export function ReaderWorkspace({ tab }: ReaderWorkspaceProps) {
           }
           onSearchWeb={(text) => {
             setSelectionState(null);
-            window.open(
-              `https://www.google.com/search?q=${encodeURIComponent(text)}`,
-              "_blank",
-              "noopener,noreferrer",
-            );
+            openWebSearch(text);
           }}
           onDismiss={() => setSelectionState(null)}
         />
+      )}
+
+      {/* Overlapping Highlights Disambiguation Popover */}
+      {overlapPicker && (
+        <div
+          className="fixed inset-0 z-40"
+          onClick={() => setOverlapPicker(null)}
+        >
+          <div
+            className="fixed w-72 overflow-hidden rounded-md border shadow-2xl"
+            style={{
+              left: `${Math.min(
+                Math.max(12, overlapPicker.x),
+                Math.max(12, window.innerWidth - 300),
+              )}px`,
+              top: `${Math.min(
+                Math.max(12, overlapPicker.y + 8),
+                Math.max(12, window.innerHeight - 240),
+              )}px`,
+              backgroundColor: "var(--hr-elevated)",
+              borderColor: "var(--hr-border)",
+              color: "var(--hr-text)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-center justify-between border-b px-2.5 py-1.5 text-[10px] font-semibold uppercase"
+              style={{
+                borderColor: "var(--hr-border-subtle)",
+                color: "var(--hr-text-faint)",
+              }}
+            >
+              <span>
+                Pilih Sorotan ({overlapPicker.notes.length} bertumpuk)
+              </span>
+              <button
+                type="button"
+                onClick={() => setOverlapPicker(null)}
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            <div className="max-h-56 divide-y overflow-y-auto p-1">
+              {overlapPicker.notes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => {
+                    setOverlapPicker(null);
+                    setEditingNote(n);
+                    setInspectorOpen(false);
+                  }}
+                  className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors hover:opacity-90"
+                  style={{
+                    borderColor: "var(--hr-border-subtle)",
+                  }}
+                >
+                  <span
+                    className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full border"
+                    style={{
+                      backgroundColor: n.color_hex,
+                      borderColor: "var(--hr-border)",
+                    }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="line-clamp-2 italic">“{n.quote_text}”</div>
+                    {n.note_content && (
+                      <div
+                        className="mt-0.5 line-clamp-1 text-[10px]"
+                        style={{ color: "var(--hr-accent)" }}
+                      >
+                        {n.note_content}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Inline Footnote Popover */}

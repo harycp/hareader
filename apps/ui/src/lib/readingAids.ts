@@ -2,19 +2,26 @@
  * Phase 2 Reading Aids & Curated Paper Preset Themes Engine.
  *
  * Enforces the strict Anti-Drift Transformation Pipeline order:
- *   Stage 1: Chinese S2T / T2S (text-node-only replacement with WeakMap revert)
- *   Stage 2: Text Rules (regex try/catch, book_id scope enforced, font-size:0 + ::after)
- *   Stage 3: User Highlights (executed by highlightEngine.ts via CSS.highlights)
- *   Stage 4: Text Color (Unicode codePointAt, Latin-dominant >= 90% auto-disables latin)
- *   Stage 5: Bionic Reading (LAST; non-CJK alphabetic words; instant unwrap + normalize)
+ *   Stage 1: Chinese S2T / T2S / S2TW / S2TWP / S2HK via full OpenCC tables
+ *            - Same-length conversions update text nodes with WeakMap revert.
+ *            - Length-changing phrase conversions (e.g. s2twp `用户→使用者`) wrap
+ *              using `font-size: 0` + `::after` so UTF-16 offsets NEVER drift!
+ *   Stage 2: Text Rules (regex try/catch, book_id scope enforced, font-size:0 + ::after
+ *            preserving parent computed font-size via `--hr-replace-font-size`)
+ *   Stage 3: Text Color (Unicode codePointAt, Latin-dominant >= 90% auto-disables latin)
+ *   Stage 4: Bionic Reading (non-CJK alphabetic words; instant unwrap + normalize)
+ *   Stage 5: User Highlights (executed LAST by highlightEngine.ts via zero-DOM CSS.highlights)
  *
  * Also provides:
  * - 20 curated eye-care paper preset themes (`PAPER_PRESET_THEMES`)
  * - RSVP Speed Reading chapter tokenizer with ORP focal index & punctuation multipliers
- * - Visual line clusterer for the stepped Reading Ruler (`rect.top < last.bottom - 2`)
+ * - Visual line & vertical-rl column clusterer for the stepped Reading Ruler
  */
 
+import * as OpenCC from "opencc-js";
 import type { TextColorConfig, TextRule } from "./tauri";
+
+export type ZhConvertMode = "none" | "s2t" | "t2s" | "s2tw" | "s2twp" | "s2hk";
 
 export interface PaperPresetTheme {
   id: string;
@@ -25,26 +32,146 @@ export interface PaperPresetTheme {
 }
 
 export const PAPER_PRESET_THEMES: PaperPresetTheme[] = [
-  { id: "obsidian", name: "Obsidian", bg: "#1e2026", fg: "#dce0e5", isDark: true },
-  { id: "midnight_ink", name: "Midnight Ink", bg: "#13161c", fg: "#cfd6e0", isDark: true },
-  { id: "charcoal", name: "Charcoal", bg: "#222426", fg: "#d8d8d8", isDark: true },
-  { id: "oled_night", name: "OLED Pure", bg: "#090a0d", fg: "#c8cdd5", isDark: true },
-  { id: "nordic_slate", name: "Nordic Slate", bg: "#242933", fg: "#d8dee9", isDark: true },
-  { id: "forest_night", name: "Forest Night", bg: "#1a221d", fg: "#d3dfd5", isDark: true },
-  { id: "espresso", name: "Espresso", bg: "#231d19", fg: "#dfd5c9", isDark: true },
-  { id: "paper_pure", name: "Pure Paper", bg: "#ffffff", fg: "#1f2328", isDark: false },
-  { id: "paper_soft", name: "Soft Ivory", bg: "#faf8f5", fg: "#2a2723", isDark: false },
-  { id: "warm_sepia", name: "Warm Sepia", bg: "#f4efe6", fg: "#322a22", isDark: false },
-  { id: "parchment", name: "Parchment", bg: "#efe5d1", fg: "#3b2e20", isDark: false },
-  { id: "sandstone", name: "Sandstone", bg: "#ece4d8", fg: "#2f2923", isDark: false },
-  { id: "sage_eye", name: "Sage Eye-Care", bg: "#e6f0e6", fg: "#1f3023", isDark: false },
-  { id: "matcha_mist", name: "Matcha Mist", bg: "#dfeadf", fg: "#243326", isDark: false },
-  { id: "eink_day", name: "E-Ink Day", bg: "#f0f0ee", fg: "#161616", isDark: false },
-  { id: "eink_warm", name: "E-Ink Warm", bg: "#e8e4da", fg: "#24211c", isDark: false },
-  { id: "sky_breeze", name: "Sky Breeze", bg: "#ebf2f8", fg: "#1d2c3a", isDark: false },
-  { id: "lavender_haze", name: "Lavender Haze", bg: "#f2eff7", fg: "#2c2438", isDark: false },
-  { id: "peach_cream", name: "Peach Cream", bg: "#fbf0e6", fg: "#3a281e", isDark: false },
-  { id: "solarized_cream", name: "Solarized Cream", bg: "#fdf6e3", fg: "#475559", isDark: false },
+  {
+    id: "obsidian",
+    name: "Obsidian",
+    bg: "#1e2026",
+    fg: "#dce0e5",
+    isDark: true,
+  },
+  {
+    id: "midnight_ink",
+    name: "Midnight Ink",
+    bg: "#13161c",
+    fg: "#cfd6e0",
+    isDark: true,
+  },
+  {
+    id: "charcoal",
+    name: "Charcoal",
+    bg: "#222426",
+    fg: "#d8d8d8",
+    isDark: true,
+  },
+  {
+    id: "oled_night",
+    name: "OLED Pure",
+    bg: "#090a0d",
+    fg: "#c8cdd5",
+    isDark: true,
+  },
+  {
+    id: "nordic_slate",
+    name: "Nordic Slate",
+    bg: "#242933",
+    fg: "#d8dee9",
+    isDark: true,
+  },
+  {
+    id: "forest_night",
+    name: "Forest Night",
+    bg: "#1a221d",
+    fg: "#d3dfd5",
+    isDark: true,
+  },
+  {
+    id: "espresso",
+    name: "Espresso",
+    bg: "#231d19",
+    fg: "#dfd5c9",
+    isDark: true,
+  },
+  {
+    id: "paper_pure",
+    name: "Pure Paper",
+    bg: "#ffffff",
+    fg: "#1f2328",
+    isDark: false,
+  },
+  {
+    id: "paper_soft",
+    name: "Soft Ivory",
+    bg: "#faf8f5",
+    fg: "#2a2723",
+    isDark: false,
+  },
+  {
+    id: "warm_sepia",
+    name: "Warm Sepia",
+    bg: "#f4efe6",
+    fg: "#322a22",
+    isDark: false,
+  },
+  {
+    id: "parchment",
+    name: "Parchment",
+    bg: "#efe5d1",
+    fg: "#3b2e20",
+    isDark: false,
+  },
+  {
+    id: "sandstone",
+    name: "Sandstone",
+    bg: "#ece4d8",
+    fg: "#2f2923",
+    isDark: false,
+  },
+  {
+    id: "sage_eye",
+    name: "Sage Eye-Care",
+    bg: "#e6f0e6",
+    fg: "#1f3023",
+    isDark: false,
+  },
+  {
+    id: "matcha_mist",
+    name: "Matcha Mist",
+    bg: "#dfeadf",
+    fg: "#243326",
+    isDark: false,
+  },
+  {
+    id: "eink_day",
+    name: "E-Ink Day",
+    bg: "#f0f0ee",
+    fg: "#161616",
+    isDark: false,
+  },
+  {
+    id: "eink_warm",
+    name: "E-Ink Warm",
+    bg: "#e8e4da",
+    fg: "#24211c",
+    isDark: false,
+  },
+  {
+    id: "sky_breeze",
+    name: "Sky Breeze",
+    bg: "#ebf2f8",
+    fg: "#1d2c3a",
+    isDark: false,
+  },
+  {
+    id: "lavender_haze",
+    name: "Lavender Haze",
+    bg: "#f2eff7",
+    fg: "#2c2438",
+    isDark: false,
+  },
+  {
+    id: "peach_cream",
+    name: "Peach Cream",
+    bg: "#fbf0e6",
+    fg: "#3a281e",
+    isDark: false,
+  },
+  {
+    id: "solarized_cream",
+    name: "Solarized Cream",
+    bg: "#fdf6e3",
+    fg: "#475559",
+    isDark: false,
+  },
 ];
 
 export function findPaperPreset(id: string): PaperPresetTheme | null {
@@ -53,115 +180,41 @@ export function findPaperPreset(id: string): PaperPresetTheme | null {
 }
 
 // ============================================================================
-// Stage 1: Compact Offline Chinese S2T / T2S Converter with WeakMap Revert
+// Stage 1: Full OpenCC Chinese S2T / T2S / S2TW / S2TWP / S2HK (Anti-Drift)
 // ============================================================================
 
-const S2T_PAIRS: [string, string][] = [
-  ["这", "這"], ["个", "個"], ["国", "國"], ["学", "學"], ["说", "說"], ["会", "會"],
-  ["对", "對"], ["时", "時"], ["来", "來"], ["为", "為"], ["们", "們"], ["发", "發"],
-  ["后", "後"], ["里", "裡"], ["面", "麵"], ["书", "書"], ["读", "讀"], ["写", "寫"],
-  ["话", "話"], ["语", "語"], ["东", "東"], ["车", "車"], ["长", "長"], ["门", "門"],
-  ["间", "間"], ["开", "開"], ["关", "關"], ["见", "見"], ["觉", "覺"], ["听", "聽"],
-  ["问", "問"], ["题", "題"], ["现", "現"], ["实", "實"], ["经", "經"], ["过", "過"],
-  ["进", "進"], ["还", "還"], ["没", "沒"], ["让", "讓"], ["给", "給"], ["从", "從"],
-  ["体", "體"], ["电", "電"], ["脑", "腦"], ["机", "機"], ["点", "點"], ["头", "頭"],
-  ["爱", "愛"], ["梦", "夢"], ["风", "風"], ["云", "雲"], ["飞", "飛"], ["马", "馬"],
-  ["鸟", "鳥"], ["鱼", "魚"], ["龙", "龍"], ["华", "華"], ["无", "無"], ["万", "萬"],
-  ["与", "與"], ["专", "專"], ["业", "業"], ["两", "兩"], ["严", "嚴"], ["丧", "喪"],
-  ["丰", "豐"], ["临", "臨"], ["义", "義"], ["乐", "樂"], ["习", "習"], ["买", "買"],
-  ["乱", "亂"], ["争", "爭"], ["于", "於"], ["亚", "亞"], ["产", "產"], ["亲", "親"],
-  ["亿", "億"], ["仅", "僅"], ["仆", "僕"], ["众", "眾"], ["优", "優"], ["伟", "偉"],
-  ["传", "傳"], ["伤", "傷"], ["伦", "倫"], ["伪", "偽"], ["体", "體"], ["余", "餘"],
-  ["儿", "兒"], ["党", "黨"], ["兰", "蘭"], ["兴", "興"], ["养", "養"], ["军", "軍"],
-  ["农", "農"], ["准", "準"], ["几", "幾"], ["击", "擊"], ["划", "劃"], ["刘", "劉"],
-  ["则", "則"], ["创", "創"], ["别", "別"], ["动", "動"], ["务", "務"], ["胜", "勝"],
-  ["劳", "勞"], ["势", "勢"], ["区", "區"], ["医", "醫"], ["千", "千"], ["协", "協"],
-  ["单", "單"], ["卖", "賣"], ["卫", "衛"], ["厂", "廠"], ["历", "歷"], ["压", "壓"],
-  ["厌", "厭"], ["双", "雙"], ["变", "變"], ["叙", "敘"], ["叶", "葉"], ["号", "號"],
-  ["叹", "歎"], ["合", "合"], ["员", "員"], ["响", "響"], ["图", "圖"], ["团", "團"],
-  ["园", "園"], ["围", "圍"], ["圣", "聖"], ["场", "場"], ["坏", "壞"], ["块", "塊"],
-  ["坚", "堅"], ["报", "報"], ["声", "聲"], ["处", "處"], ["备", "備"], ["复", "複"],
-  ["够", "夠"], ["夺", "奪"], ["奖", "獎"], ["妇", "婦"], ["妈", "媽"], ["孙", "孫"],
-  ["宁", "寧"], ["宝", "寶"], ["审", "審"], ["宫", "宮"], ["导", "導"], ["寿", "壽"],
-  ["将", "將"], ["尔", "爾"], ["层", "層"], ["属", "屬"], ["岁", "歲"], ["岛", "島"],
-  ["师", "師"], ["带", "帶"], ["帮", "幫"], ["广", "廣"], ["庄", "莊"], ["庆", "慶"],
-  ["应", "應"], ["张", "張"], ["强", "強"], ["归", "歸"], ["当", "當"], ["录", "錄"],
-  ["彻", "徹"], ["态", "態"], ["总", "總"], ["恶", "惡"], ["惊", "驚"], ["想", "想"],
-  ["意", "意"], ["愿", "願"], ["战", "戰"], ["户", "戶"], ["执", "執"], ["扩", "擴"],
-  ["扫", "掃"], ["扬", "揚"], ["护", "護"], ["报", "報"], ["担", "擔"], ["据", "據"],
-  ["换", "換"], ["损", "損"], ["摇", "搖"], ["数", "數"], ["断", "斷"], ["旧", "舊"],
-  ["条", "條"], ["极", "極"], ["构", "構"], ["标", "標"], ["树", "樹"], ["样", "樣"],
-  ["桥", "橋"], ["欢", "歡"], ["气", "氣"], ["汉", "漢"], ["汤", "湯"], ["沟", "溝"],
-  ["济", "濟"], ["满", "滿"], ["灯", "燈"], ["灵", "靈"], ["灾", "災"], ["烧", "燒"],
-  ["热", "熱"], ["牵", "牽"], ["独", "獨"], ["环", "環"], ["班", "班"], ["画", "畫"],
-  ["异", "異"], ["疗", "療"], ["发", "發"], ["盘", "盤"], ["确", "確"], ["离", "離"],
-  ["种", "種"], ["称", "稱"], ["积", "積"], ["稳", "穩"], ["穷", "窮"], ["竞", "競"],
-  ["笔", "筆"], ["简", "簡"], ["类", "類"], ["系", "係"], ["红", "紅"], ["约", "約"],
-  ["级", "級"], ["纪", "紀"], ["纯", "純"], ["纲", "綱"], ["纳", "納"], ["纵", "縱"],
-  ["纷", "紛"], ["纸", "紙"], ["纹", "紋"], ["线", "線"], ["组", "組"], ["细", "細"],
-  ["终", "終"], ["结", "結"], ["给", "給"], ["统", "統"], ["继", "繼"], ["续", "續"],
-  ["维", "維"], ["综", "綜"], ["绿", "綠"], ["网", "網"], ["罗", "羅"], ["联", "聯"],
-  ["职", "職"], ["听", "聽"], ["胜", "勝"], ["胶", "膠"], ["节", "節"], ["苏", "蘇"],
-  ["营", "營"], ["药", "藥"], ["蓝", "藍"], ["号", "號"], ["补", "補"], ["装", "裝"],
-  ["视", "視"], ["观", "觀"], ["规", "規"], ["计", "計"], ["订", "訂"], ["认", "認"],
-  ["讨", "討"], ["训", "訓"], ["议", "議"], ["记", "記"], ["讲", "講"], ["许", "許"],
-  ["论", "論"], ["设", "設"], ["访", "訪"], ["证", "證"], ["评", "評"], ["识", "識"],
-  ["词", "詞"], ["译", "譯"], ["试", "試"], ["诗", "詩"], ["诚", "誠"], ["详", "詳"],
-  ["误", "誤"], ["请", "請"], ["诸", "諸"], ["诺", "諾"], ["课", "課"], ["调", "調"],
-  ["谈", "談"], ["谋", "謀"], ["谢", "謝"], ["谨", "謹"], ["贝", "貝"], ["负", "負"],
-  ["财", "財"], ["责", "責"], ["贤", "賢"], ["败", "敗"], ["货", "貨"], ["质", "質"],
-  ["购", "購"], ["费", "費"], ["贴", "貼"], ["贵", "貴"], ["贷", "貸"], ["贸", "貿"],
-  ["资", "資"], ["赛", "賽"], ["赞", "讚"], ["赶", "趕"], ["跃", "躍"], ["转", "轉"],
-  ["轮", "輪"], ["软", "軟"], ["轻", "輕"], ["载", "載"], ["较", "較"], ["辅", "輔"],
-  ["辆", "輛"], ["辈", "輩"], ["辉", "輝"], ["达", "達"], ["迁", "遷"], ["远", "遠"],
-  ["违", "違"], ["连", "連"], ["迟", "遲"], ["适", "適"], ["选", "選"], ["遗", "遺"],
-  ["邓", "鄧"], ["邻", "鄰"], ["郁", "鬱"], ["郑", "鄭"], ["释", "釋"], ["钟", "鐘"],
-  ["钢", "鋼"], ["钱", "錢"], ["铁", "鐵"], ["错", "錯"], ["锦", "錦"], ["镇", "鎮"],
-  ["镜", "鏡"], ["闪", "閃"], ["闭", "閉"], ["闲", "閒"], ["闻", "聞"], ["阅", "閱"],
-  ["队", "隊"], ["阳", "陽"], ["阴", "陰"], ["阵", "陣"], ["阶", "階"], ["际", "際"],
-  ["陆", "陸"], ["陈", "陳"], ["险", "險"], ["随", "隨"], ["隐", "隱"], ["难", "難"],
-  ["雾", "霧"], ["静", "靜"], ["页", "頁"], ["顶", "頂"], ["项", "項"], ["顺", "順"],
-  ["须", "須"], ["顽", "頑"], ["顾", "顧"], ["顿", "頓"], ["预", "預"], ["领", "領"],
-  ["颇", "頗"], ["频", "頻"], ["颗", "顆"], ["颜", "顏"], ["愿", "願"], ["饭", "飯"],
-  ["饮", "飲"], ["饰", "飾"], ["馆", "館"], ["驱", "驅"], ["验", "驗"], ["骑", "騎"],
-  ["骗", "騙"], ["鲜", "鮮"], ["鸡", "雞"], ["鸣", "鳴"], ["麦", "麥"], ["黄", "黃"],
-  ["点", "點"], ["齐", "齊"], ["齿", "齒"], ["龄", "齡"],
-];
-
-const S2T_MAP = new Map<string, string>(S2T_PAIRS);
-const T2S_MAP = new Map<string, string>(S2T_PAIRS.map(([s, t]) => [t, s]));
-
-const TW_PHRASES: [string, string][] = [
-  ["軟件", "軟體"], ["硬件", "硬體"], ["網絡", "網路"], ["信息", "資訊"],
-  ["數據", "資料"], ["程序", "程式"], ["用戶", "使用者"], ["視頻", "影片"],
-];
-
-const HK_PHRASES: [string, string][] = [
-  ["裡面", "裏面"], ["軟體", "軟件"], ["資訊", "資訊"],
-];
-
+const CONVERTER_CACHE = new Map<
+  Exclude<ZhConvertMode, "none">,
+  (s: string) => string
+>();
 const ORIGINAL_TEXT_CACHE = new WeakMap<Text, string>();
 
-function convertZhString(
-  input: string,
-  mode: "none" | "s2t" | "t2s" | "s2tw" | "s2hk",
-): string {
-  if (mode === "none") return input;
-  const map = mode === "t2s" ? T2S_MAP : S2T_MAP;
-  let out = "";
-  for (const ch of input) {
-    out += map.get(ch) ?? ch;
+function getOpenCcConverter(
+  mode: Exclude<ZhConvertMode, "none">,
+): (s: string) => string {
+  const cached = CONVERTER_CACHE.get(mode);
+  if (cached) return cached;
+
+  let converter: (s: string) => string;
+  switch (mode) {
+    case "s2t":
+      converter = OpenCC.Converter({ from: "cn", to: "t" });
+      break;
+    case "t2s":
+      converter = OpenCC.Converter({ from: "t", to: "cn" });
+      break;
+    case "s2tw":
+      converter = OpenCC.Converter({ from: "cn", to: "tw" });
+      break;
+    case "s2twp":
+      converter = OpenCC.Converter({ from: "cn", to: "twp" });
+      break;
+    case "s2hk":
+      converter = OpenCC.Converter({ from: "cn", to: "hk" });
+      break;
   }
-  if (mode === "s2tw") {
-    for (const [from, to] of TW_PHRASES) {
-      if (out.includes(from)) out = out.split(from).join(to);
-    }
-  } else if (mode === "s2hk") {
-    for (const [from, to] of HK_PHRASES) {
-      if (out.includes(from)) out = out.split(from).join(to);
-    }
-  }
-  return out;
+  CONVERTER_CACHE.set(mode, converter);
+  return converter;
 }
 
 function shouldSkipAidsElement(el: Element | null, root: HTMLElement): boolean {
@@ -192,12 +245,22 @@ function shouldSkipAidsElement(el: Element | null, root: HTMLElement): boolean {
   return false;
 }
 
+function getComputedParentFontSize(el: Element | null): string | null {
+  if (!el) return null;
+  try {
+    const fs = window.getComputedStyle(el).fontSize;
+    if (fs && fs !== "0px") return fs;
+  } catch {
+    // Ignore detached element
+  }
+  return null;
+}
+
 /**
  * Reverts ALL visual DOM decorations injected by the Reading Aids pipeline cleanly
  * back to pristine text nodes so `highlightEngine.ts` offsets remain 100% invariant.
  */
 export function revertReadingAidsPipeline(root: HTMLElement): void {
-  // Unwrap all reading-aid spans (bionic, text-color, text-rules)
   const wrapped = root.querySelectorAll(
     ".hr-bionic-word, .hr-bionic-bold, .hr-text-color, .hr-text-rule-replace, .hr-text-rule-delete, .hr-text-rule-highlight",
   );
@@ -210,7 +273,7 @@ export function revertReadingAidsPipeline(root: HTMLElement): void {
     parent.removeChild(el);
   });
 
-  // Restore any S2T/T2S converted text nodes from WeakMap before normalizing
+  // Restore any same-length S2T/T2S converted text nodes from WeakMap before normalizing
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let cur = walker.nextNode() as Text | null;
   while (cur) {
@@ -226,29 +289,87 @@ export function revertReadingAidsPipeline(root: HTMLElement): void {
 }
 
 /**
- * Stage 1: Chinese S2T/T2S (text-node-only; preserves DOM structure).
+ * Stage 1: Full OpenCC Chinese S2T/T2S/S2TW/S2TWP/S2HK.
+ * - Strictly preserves UTF-16 text length across the entire DOM!
+ * - Same-length character conversions update `nodeValue` directly with WeakMap revert.
+ * - Length-changing phrase conversions (e.g. `用户 → 使用者` in `s2twp`) wrap the minimal
+ *   changed span in `.hr-text-rule-replace` (`font-size: 0` + `::after`) so DOM character
+ *   offsets NEVER shift!
  */
 export function applyZhConvertStage(
   root: HTMLElement,
-  mode: "none" | "s2t" | "t2s" | "s2tw" | "s2hk",
+  mode: ZhConvertMode,
 ): void {
   if (mode === "none") return;
+  const convert = getOpenCcConverter(mode);
+  const cjkRegex = /[\u3400-\u9fff\uf900-\ufaff]/;
+
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
   let cur = walker.nextNode() as Text | null;
   while (cur) {
     if (!shouldSkipAidsElement(cur.parentElement, root)) {
       const val = cur.nodeValue ?? "";
-      if (val.length > 0) {
-        const converted = convertZhString(val, mode);
-        if (converted !== val) {
-          if (!ORIGINAL_TEXT_CACHE.has(cur)) {
-            ORIGINAL_TEXT_CACHE.set(cur, val);
-          }
-          cur.nodeValue = converted;
-        }
+      if (val.length > 0 && cjkRegex.test(val)) {
+        nodes.push(cur);
       }
     }
     cur = walker.nextNode() as Text | null;
+  }
+
+  for (const node of nodes) {
+    const val = node.nodeValue ?? "";
+    const converted = convert(val);
+    if (converted === val) continue;
+
+    if (converted.length === val.length) {
+      // Pure 1-to-1 same UTF-16 length: zero offset drift!
+      if (!ORIGINAL_TEXT_CACHE.has(node)) {
+        ORIGINAL_TEXT_CACHE.set(node, val);
+      }
+      node.nodeValue = converted;
+    } else {
+      // Phrase conversion changed UTF-16 length: isolate minimal changed span via ::after
+      let prefixLen = 0;
+      const minLen = Math.min(val.length, converted.length);
+      while (prefixLen < minLen && val[prefixLen] === converted[prefixLen]) {
+        prefixLen += 1;
+      }
+      let suffixLen = 0;
+      while (
+        suffixLen < minLen - prefixLen &&
+        val[val.length - 1 - suffixLen] ===
+          converted[converted.length - 1 - suffixLen]
+      ) {
+        suffixLen += 1;
+      }
+
+      const origPrefix = val.slice(0, prefixLen);
+      const origMiddle = val.slice(prefixLen, val.length - suffixLen);
+      const origSuffix = val.slice(val.length - suffixLen);
+      const convMiddle = converted.slice(
+        prefixLen,
+        converted.length - suffixLen,
+      );
+
+      const parentFontSize = getComputedParentFontSize(node.parentElement);
+      const frag = document.createDocumentFragment();
+      if (origPrefix.length > 0) {
+        frag.appendChild(document.createTextNode(origPrefix));
+      }
+      const span = document.createElement("span");
+      span.className = "hr-text-rule-replace";
+      span.setAttribute("data-replacement", convMiddle);
+      if (parentFontSize) {
+        span.style.setProperty("--hr-replace-font-size", parentFontSize);
+      }
+      span.textContent = origMiddle;
+      frag.appendChild(span);
+      if (origSuffix.length > 0) {
+        frag.appendChild(document.createTextNode(origSuffix));
+      }
+      node.parentNode?.replaceChild(frag, node);
+    }
   }
 }
 
@@ -256,7 +377,8 @@ export function applyZhConvertStage(
  * Stage 2: Text Replacement / Deletion / Highlight Rules.
  * - Strictly enforces `book_id` scoping (`rule.book_id == null || rule.book_id === bookId`).
  * - Wraps regex compilation in `try/catch` so invalid user patterns never crash the reader.
- * - Uses CSS `font-size: 0` + `data-replacement` (`::after`) so original text stays intact for copy/anchors!
+ * - Uses CSS `font-size: 0` + `data-replacement` (`::after`) preserving computed parent font-size
+ *   so original text stays intact for copy/anchors and headings keep exact typography!
  */
 export function applyTextRulesStage(
   root: HTMLElement,
@@ -303,6 +425,11 @@ export function applyTextRulesStage(
       if (!regex.test(text)) continue;
       regex.lastIndex = 0;
 
+      const parentFontSize =
+        rule.action === "replace"
+          ? getComputedParentFontSize(node.parentElement)
+          : null;
+
       const frag = document.createDocumentFragment();
       let lastIdx = 0;
       let match: RegExpExecArray | null = regex.exec(text);
@@ -316,7 +443,9 @@ export function applyTextRulesStage(
           continue;
         }
         if (match.index > lastIdx) {
-          frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+          frag.appendChild(
+            document.createTextNode(text.slice(lastIdx, match.index)),
+          );
         }
 
         const span = document.createElement("span");
@@ -326,6 +455,9 @@ export function applyTextRulesStage(
         } else if (rule.action === "replace") {
           span.className = "hr-text-rule-replace";
           span.setAttribute("data-replacement", rule.replacement);
+          if (parentFontSize) {
+            span.style.setProperty("--hr-replace-font-size", parentFontSize);
+          }
         } else {
           span.className = "hr-text-rule-highlight";
           if (rule.highlight_color) {
@@ -347,7 +479,7 @@ export function applyTextRulesStage(
 }
 
 /**
- * Stage 4: Semantic Text Coloring (6 Unicode categories + custom word groups).
+ * Stage 3: Semantic Text Coloring (6 Unicode categories + custom word groups).
  * - Uses `codePointAt` for safe surrogate-pair handling.
  * - Detects Latin-dominant prose (`>= 90%` Latin letters) and automatically disables
  *   the `latin` category to prevent rainbow-coloring entire English/Indonesian novels!
@@ -406,14 +538,16 @@ export function applyTextColorStage(
 
   if (config.quoted) {
     patterns.push({
-      regex: /(“[^”]{1,220}”|"[^"\n]{1,220}"|「[^」]{1,220}」|『[^』]{1,220}』)/g,
+      regex:
+        /(“[^”]{1,220}”|"[^"\n]{1,220}"|「[^」]{1,220}」|『[^』]{1,220}』)/g,
       color: "var(--hr-amber)",
       cls: "hr-text-color",
     });
   }
   if (config.bracketed) {
     patterns.push({
-      regex: /(\([^)\n]{1,120}\)|\[[^\]\n]{1,120}\]|（[^）]{1,120}）|【[^】]{1,120}】)/g,
+      regex:
+        /(\([^)\n]{1,120}\)|\[[^\]\n]{1,120}\]|（[^）]{1,120}）|【[^】]{1,120}】)/g,
       color: "var(--hr-purple)",
       cls: "hr-text-color",
     });
@@ -481,7 +615,9 @@ export function applyTextColorStage(
           continue;
         }
         if (match.index > lastIdx) {
-          frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+          frag.appendChild(
+            document.createTextNode(text.slice(lastIdx, match.index)),
+          );
         }
         const span = document.createElement("span");
         span.className = pat.cls;
@@ -500,7 +636,7 @@ export function applyTextColorStage(
 }
 
 /**
- * Stage 5: Bionic Reading (executed LAST in the pipeline).
+ * Stage 4: Bionic Reading.
  * - Bolds the leading fixation stem of non-CJK alphabetic words (>= 2 letters).
  * - Skips `<pre>`, `<code>`, `<ruby>`, `<svg>`, `<math>`, and `.hr-text-rule-*`.
  */
@@ -537,7 +673,9 @@ export function applyBionicReadingStage(
 
     while (match) {
       if (match.index > lastIdx) {
-        frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+        frag.appendChild(
+          document.createTextNode(text.slice(lastIdx, match.index)),
+        );
       }
       const word = match[0];
       const boldLen =
@@ -571,16 +709,16 @@ export function applyBionicReadingStage(
 /**
  * Full 5-stage Anti-Drift Pipeline coordinator:
  * 1. Revert prior visual wrappers cleanly
- * 2. Stage 1: zh-convert
+ * 2. Stage 1: OpenCC zh-convert (UTF-16 length-safe)
  * 3. Stage 2: textRules
- * 4. Stage 3: caller runs `applyHighlights()` via `CSS.highlights`
- * 5. Stage 4: textColor
- * 6. Stage 5: bionic
+ * 4. Stage 3: textColor
+ * 5. Stage 4: bionic
+ * 6. Stage 5: caller runs `applyHighlights()` LAST on stabilized TextNodes via `CSS.highlights`
  */
 export function runReadingAidsPipeline(opts: {
   proseRoot: HTMLElement;
   bookId: string;
-  zhConvert: "none" | "s2t" | "t2s" | "s2tw" | "s2hk";
+  zhConvert: ZhConvertMode;
   textRules: TextRule[];
   textColor: TextColorConfig;
   bionicReading: boolean;
@@ -601,9 +739,6 @@ export function runReadingAidsPipeline(opts: {
   applyTextRulesStage(proseRoot, textRules, bookId);
   applyTextColorStage(proseRoot, textColor);
   applyBionicReadingStage(proseRoot, bionicReading);
-  // Apply zero-DOM CSS.highlights LAST on the stabilized TextNodes so
-  // TextColor/Bionic span wrappers (which preserve exact UTF-16 character order)
-  // never collapse live highlight Ranges!
   onApplyHighlightsStage();
 }
 
@@ -645,7 +780,9 @@ export function extractRsvpTokensFromProse(proseRoot: HTMLElement): {
   type SegmenterCtor = new (
     locale: string,
     opts: { granularity: "word" },
-  ) => { segment: (s: string) => Iterable<{ segment: string; isWordLike?: boolean }> };
+  ) => {
+    segment: (s: string) => Iterable<{ segment: string; isWordLike?: boolean }>;
+  };
 
   const IntlSegmenter = (Intl as unknown as { Segmenter?: SegmenterCtor })
     .Segmenter;
@@ -662,7 +799,6 @@ export function extractRsvpTokensFromProse(proseRoot: HTMLElement): {
 
     for (const part of rawParts) {
       if (!part) continue;
-      // If part contains CJK/Japanese/Thai without spaces, segment into readable words
       if (
         cjkSegmenter &&
         /[\u3040-\u30ff\u4e00-\u9fff\u0e00-\u0e7f]/.test(part) &&
@@ -675,13 +811,17 @@ export function extractRsvpTokensFromProse(proseRoot: HTMLElement): {
           if (/^[.,!?;:，。！？；：、”’」』）】]+$/.test(s)) {
             buffer += s;
             if (buffer) {
-              tokens.push(makeRsvpToken(buffer, blockIndex, isNextSentenceStart));
+              tokens.push(
+                makeRsvpToken(buffer, blockIndex, isNextSentenceStart),
+              );
               isNextSentenceStart = /[.!?。！？]$/.test(buffer);
               buffer = "";
             }
           } else {
             if (buffer) {
-              tokens.push(makeRsvpToken(buffer, blockIndex, isNextSentenceStart));
+              tokens.push(
+                makeRsvpToken(buffer, blockIndex, isNextSentenceStart),
+              );
               isNextSentenceStart = /[.!?。！？]$/.test(buffer);
             }
             buffer = s;
@@ -724,13 +864,19 @@ function makeRsvpToken(
 }
 
 // ============================================================================
-// Stepped Visual Line Clusterer for Reading Ruler
+// Stepped Visual Line & Vertical-RL Column Clusterer for Reading Ruler
 // ============================================================================
 
 export interface VisualLineBand {
   top: number;
   bottom: number;
   height: number;
+}
+
+export interface VisualColumnBand {
+  left: number;
+  right: number;
+  width: number;
 }
 
 export function collectVisibleVisualLines(
@@ -771,7 +917,6 @@ export function collectVisibleVisualLines(
   const lines: VisualLineBand[] = [];
   for (const b of rawBands) {
     const last = lines[lines.length - 1];
-    // Cluster overlapping rects on the same line: rect.top < last.bottom - 2
     if (last && b.top < last.bottom - 2) {
       last.top = Math.min(last.top, b.top);
       last.bottom = Math.max(last.bottom, b.bottom);
@@ -781,4 +926,57 @@ export function collectVisibleVisualLines(
     }
   }
   return lines;
+}
+
+/**
+ * Collects vertical reading columns sorted right-to-left for `vertical-rl` mode.
+ */
+export function collectVisibleVisualColumns(
+  proseRoot: HTMLElement,
+  stageEl: HTMLElement,
+): VisualColumnBand[] {
+  const stageRect = stageEl.getBoundingClientRect();
+  const walker = document.createTreeWalker(proseRoot, NodeFilter.SHOW_TEXT);
+  const rawBands: { left: number; right: number }[] = [];
+
+  let cur = walker.nextNode() as Text | null;
+  while (cur) {
+    if ((cur.nodeValue ?? "").trim().length > 0) {
+      const range = document.createRange();
+      range.selectNodeContents(cur);
+      const rects = range.getClientRects();
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        if (r.width < 4 || r.height < 2) continue;
+        if (
+          r.right < stageRect.left ||
+          r.left > stageRect.right ||
+          r.bottom < stageRect.top ||
+          r.top > stageRect.bottom
+        ) {
+          continue;
+        }
+        rawBands.push({
+          left: r.left - stageRect.left,
+          right: r.right - stageRect.left,
+        });
+      }
+    }
+    cur = walker.nextNode() as Text | null;
+  }
+
+  // Sort right-to-left for vertical-rl reading order
+  rawBands.sort((a, b) => b.right - a.right);
+  const cols: VisualColumnBand[] = [];
+  for (const b of rawBands) {
+    const last = cols[cols.length - 1];
+    if (last && b.right > last.left + 2) {
+      last.left = Math.min(last.left, b.left);
+      last.right = Math.max(last.right, b.right);
+      last.width = last.right - last.left;
+    } else {
+      cols.push({ left: b.left, right: b.right, width: b.right - b.left });
+    }
+  }
+  return cols;
 }

@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Bookmark as BookmarkIcon,
+  Copy,
   Download,
   ExternalLink,
   Highlighter,
   Image as ImageIcon,
   MessageSquare,
+  Palette,
   Search,
   Tag,
   Trash2,
@@ -18,6 +20,7 @@ import {
   type HighlightStyle,
   type Note,
   type NoteFilter,
+  buildHareadUrl,
   deleteBookmark,
   deleteNote,
   exportAnnotations,
@@ -32,19 +35,60 @@ import { type QuoteCardData, QuoteCardModal } from "./QuoteCardModal";
 
 interface NotesWorkspaceProps {
   books: Book[];
+  protocolOrigin?: string;
   globalTags: string[];
   onAddGlobalTag: (tag: string) => void;
   onJumpToLocation: (
     bookId: string,
-    target: { chapterIndex: number; page?: number; noteId?: string; xpath?: string | null },
+    target: {
+      chapterIndex: number;
+      page?: number;
+      noteId?: string;
+      xpath?: string | null;
+    },
   ) => void;
   onStatus: (msg: string) => void;
 }
 
 type HubTab = "all" | "notes" | "highlights" | "bookmarks";
 
+const COLOR_FILTER_SWATCHES = [
+  "#FEF3CD",
+  "#D4EDDA",
+  "#D1ECF1",
+  "#F8D7DA",
+  "#E2D9F3",
+  "#E5C07B",
+  "#2EFF2E",
+  "#74ADE8",
+  "#E06C75",
+];
+
+function formatNoteAsMarkdown(note: Note, book?: Book): string {
+  const lines: string[] = [];
+  if (note.quote_text.trim()) {
+    lines.push(`> ${note.quote_text.trim().replace(/\n/g, "\n> ")}`);
+    lines.push("");
+  }
+  if (note.note_content.trim()) {
+    lines.push(note.note_content.trim());
+    lines.push("");
+  }
+  const meta = [
+    book?.title ?? "Buku",
+    note.chapter_title || undefined,
+    `${note.percentage.toFixed(1)}%`,
+  ].filter(Boolean);
+  lines.push(`— *${meta.join(" · ")}*`);
+  if (note.tags.length > 0) {
+    lines.push(note.tags.map((t) => `#${t}`).join(" "));
+  }
+  return lines.join("\n");
+}
+
 export function NotesWorkspace({
   books,
+  protocolOrigin = "http://haread.localhost",
   globalTags,
   onAddGlobalTag,
   onJumpToLocation,
@@ -54,10 +98,12 @@ export function NotesWorkspace({
   const [selectedBookId, setSelectedBookId] = useState<string>("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [selectedStyle, setSelectedStyle] = useState<HighlightStyle | "">("");
-  const [sortBy, setSortBy] = useState<NonNullable<NoteFilter["sort_by"]>>("date_desc");
+  const [selectedColor, setSelectedColor] = useState<string>("");
+  const [sortBy, setSortBy] =
+    useState<NonNullable<NoteFilter["sort_by"]>>("date_desc");
   const [query, setQuery] = useState("");
 
-  const [notes, setNotes] = useState<Note[]>([]);
+  const [allMatchingNotes, setAllMatchingNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [discoveredTags, setDiscoveredTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -81,33 +127,66 @@ export function NotesWorkspace({
     [globalTags, discoveredTags],
   );
 
+  // Fetch all notes matching search/book/tags/style/color so tab counters (Semua/Catatan/Sorotan) are always exact!
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [fetchedNotes, fetchedBookmarks, tags] = await Promise.all([
         listNotes({
           book_id: selectedBookId || null,
-          kind: tab === "notes" ? "notes" : tab === "highlights" ? "highlights" : "all",
+          kind: "all",
           tags: selectedTags,
           highlight_style: selectedStyle || null,
+          color_hex: selectedColor || null,
           query: query.trim() || null,
           sort_by: sortBy,
         }),
         listBookmarks(selectedBookId || null),
         listNoteTags(),
       ]);
-      setNotes(fetchedNotes);
+      setAllMatchingNotes(fetchedNotes);
       setBookmarks(fetchedBookmarks);
       setDiscoveredTags(tags);
     } finally {
       setLoading(false);
     }
-  }, [query, selectedBookId, selectedStyle, selectedTags, sortBy, tab]);
+  }, [
+    query,
+    selectedBookId,
+    selectedColor,
+    selectedStyle,
+    selectedTags,
+    sortBy,
+  ]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void loadData(), 160);
     return () => window.clearTimeout(t);
   }, [loadData]);
+
+  const notesWithContent = useMemo(
+    () => allMatchingNotes.filter((n) => n.note_content.trim().length > 0),
+    [allMatchingNotes],
+  );
+  const highlightsOnly = useMemo(
+    () => allMatchingNotes.filter((n) => n.note_content.trim().length === 0),
+    [allMatchingNotes],
+  );
+  const visibleNotes = useMemo(() => {
+    if (tab === "notes") return notesWithContent;
+    if (tab === "highlights") return highlightsOnly;
+    return allMatchingNotes;
+  }, [allMatchingNotes, highlightsOnly, notesWithContent, tab]);
+
+  const colorOptions = useMemo(() => {
+    const set = new Set<string>(
+      COLOR_FILTER_SWATCHES.map((c) => c.toUpperCase()),
+    );
+    for (const n of allMatchingNotes) {
+      if (n.color_hex) set.add(n.color_hex.toUpperCase());
+    }
+    return Array.from(set);
+  }, [allMatchingNotes]);
 
   const filteredBookmarks = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -120,6 +199,11 @@ export function NotesWorkspace({
       );
     });
   }, [bookmarks, booksById, query]);
+
+  const resolveCoverUrl = (book?: Book): string | null => {
+    if (!book?.cover_hash) return null;
+    return buildHareadUrl(protocolOrigin, `cover/${book.id}`);
+  };
 
   const handleSaveNote = async (updated: Note) => {
     await upsertNote(updated);
@@ -182,10 +266,26 @@ export function NotesWorkspace({
           <div className="flex items-center gap-1">
             {(
               [
-                { id: "all", label: `Semua (${notes.length})`, icon: <Highlighter className="h-3.5 w-3.5" /> },
-                { id: "notes", label: "Catatan", icon: <MessageSquare className="h-3.5 w-3.5" /> },
-                { id: "highlights", label: "Sorotan", icon: <Highlighter className="h-3.5 w-3.5" /> },
-                { id: "bookmarks", label: `Bookmark (${filteredBookmarks.length})`, icon: <BookmarkIcon className="h-3.5 w-3.5" /> },
+                {
+                  id: "all",
+                  label: `Semua (${allMatchingNotes.length})`,
+                  icon: <Highlighter className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: "notes",
+                  label: `Catatan (${notesWithContent.length})`,
+                  icon: <MessageSquare className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: "highlights",
+                  label: `Sorotan (${highlightsOnly.length})`,
+                  icon: <Highlighter className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: "bookmarks",
+                  label: `Bookmark (${filteredBookmarks.length})`,
+                  icon: <BookmarkIcon className="h-3.5 w-3.5" />,
+                },
               ] as { id: HubTab; label: string; icon: React.ReactNode }[]
             ).map((t) => (
               <button
@@ -249,24 +349,32 @@ export function NotesWorkspace({
           >
             <div className="flex flex-wrap items-center gap-1.5">
               <span style={{ color: "var(--hr-text-muted)" }}>Format:</span>
-              {(["md", "pdf", "html", "json", "csv", "txt"] as const).map((fmt) => (
-                <button
-                  key={fmt}
-                  type="button"
-                  onClick={() => setExportFormat(fmt)}
-                  className="font-mono-hr rounded border px-2 py-0.5 text-[11px] uppercase"
-                  style={{
-                    backgroundColor:
-                      exportFormat === fmt ? "var(--hr-selected)" : "var(--hr-bg)",
-                    borderColor:
-                      exportFormat === fmt ? "var(--hr-accent)" : "var(--hr-border)",
-                    color:
-                      exportFormat === fmt ? "var(--hr-accent)" : "var(--hr-text-muted)",
-                  }}
-                >
-                  {fmt}
-                </button>
-              ))}
+              {(["md", "pdf", "html", "json", "csv", "txt"] as const).map(
+                (fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setExportFormat(fmt)}
+                    className="font-mono-hr rounded border px-2 py-0.5 text-[11px] uppercase"
+                    style={{
+                      backgroundColor:
+                        exportFormat === fmt
+                          ? "var(--hr-selected)"
+                          : "var(--hr-bg)",
+                      borderColor:
+                        exportFormat === fmt
+                          ? "var(--hr-accent)"
+                          : "var(--hr-border)",
+                      color:
+                        exportFormat === fmt
+                          ? "var(--hr-accent)"
+                          : "var(--hr-text-muted)",
+                    }}
+                  >
+                    {fmt}
+                  </button>
+                ),
+              )}
               {!selectedBookId && (
                 <label className="ml-2 flex cursor-pointer items-center gap-1 text-[11px]">
                   <input
@@ -306,7 +414,10 @@ export function NotesWorkspace({
               borderColor: "var(--hr-border)",
             }}
           >
-            <Search className="h-3.5 w-3.5" style={{ color: "var(--hr-text-faint)" }} />
+            <Search
+              className="h-3.5 w-3.5"
+              style={{ color: "var(--hr-text-faint)" }}
+            />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -358,7 +469,9 @@ export function NotesWorkspace({
               <select
                 value={sortBy}
                 onChange={(e) =>
-                  setSortBy(e.target.value as NonNullable<NoteFilter["sort_by"]>)
+                  setSortBy(
+                    e.target.value as NonNullable<NoteFilter["sort_by"]>,
+                  )
                 }
                 className="rounded border px-2 py-1 text-xs outline-none"
                 style={{
@@ -376,46 +489,92 @@ export function NotesWorkspace({
           )}
         </div>
 
-        {/* Multi-Tag AND Filter Row */}
-        {tab !== "bookmarks" && allTags.length > 0 && (
+        {/* Color Swatch + Multi-Tag AND Filter Row */}
+        {tab !== "bookmarks" && (
           <div
-            className="flex flex-wrap items-center gap-1.5 border-b px-5 py-2 text-[11px]"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b px-5 py-2 text-[11px]"
             style={{ borderColor: "var(--hr-border-subtle)" }}
           >
-            <Tag className="h-3 w-3" style={{ color: "var(--hr-text-faint)" }} />
-            {allTags.map((tag) => {
-              const active = selectedTags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleTagFilter(tag)}
-                  className="rounded-full border px-2 py-0.5 text-[10px]"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--hr-selected)"
-                      : "var(--hr-bg)",
-                    borderColor: active
-                      ? "var(--hr-accent)"
-                      : "var(--hr-border)",
-                    color: active
-                      ? "var(--hr-accent)"
-                      : "var(--hr-text-muted)",
-                  }}
-                >
-                  #{tag}
-                </button>
-              );
-            })}
-            {selectedTags.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setSelectedTags([])}
-                className="ml-1 text-[10px] underline"
+            {/* Highlight Color Swatch Filter */}
+            <div className="flex items-center gap-1.5">
+              <Palette
+                className="h-3 w-3"
                 style={{ color: "var(--hr-text-faint)" }}
-              >
-                Reset Tag
-              </button>
+              />
+              {colorOptions.slice(0, 10).map((hex) => {
+                const active =
+                  selectedColor.toUpperCase() === hex.toUpperCase();
+                return (
+                  <button
+                    key={hex}
+                    type="button"
+                    title={`Filter warna ${hex}`}
+                    onClick={() => setSelectedColor(active ? "" : hex)}
+                    className="h-4 w-4 rounded-full border transition-transform hover:scale-110"
+                    style={{
+                      backgroundColor: hex,
+                      borderColor: active
+                        ? "var(--hr-accent)"
+                        : "rgba(128,128,128,0.45)",
+                      boxShadow: active ? "0 0 0 2px var(--hr-accent)" : "none",
+                    }}
+                  />
+                );
+              })}
+              {selectedColor && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedColor("")}
+                  className="ml-0.5 text-[10px] underline"
+                  style={{ color: "var(--hr-text-faint)" }}
+                >
+                  Reset Warna
+                </button>
+              )}
+            </div>
+
+            {/* Multi-Tag AND Filter */}
+            {allTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Tag
+                  className="h-3 w-3"
+                  style={{ color: "var(--hr-text-faint)" }}
+                />
+                {allTags.map((tag) => {
+                  const active = selectedTags.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => toggleTagFilter(tag)}
+                      className="rounded-full border px-2 py-0.5 text-[10px]"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--hr-selected)"
+                          : "var(--hr-bg)",
+                        borderColor: active
+                          ? "var(--hr-accent)"
+                          : "var(--hr-border)",
+                        color: active
+                          ? "var(--hr-accent)"
+                          : "var(--hr-text-muted)",
+                      }}
+                    >
+                      #{tag}
+                    </button>
+                  );
+                })}
+                {selectedTags.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTags([])}
+                    className="ml-1 text-[10px] underline"
+                    style={{ color: "var(--hr-text-faint)" }}
+                  >
+                    Reset Tag
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -505,7 +664,7 @@ export function NotesWorkspace({
                 })}
               </div>
             )
-          ) : notes.length === 0 ? (
+          ) : visibleNotes.length === 0 ? (
             <div
               className="py-12 text-center text-xs"
               style={{ color: "var(--hr-text-faint)" }}
@@ -514,7 +673,7 @@ export function NotesWorkspace({
             </div>
           ) : (
             <div className="mx-auto grid max-w-5xl grid-cols-1 gap-3 md:grid-cols-2">
-              {notes.map((note) => {
+              {visibleNotes.map((note) => {
                 const book = booksById[note.book_id];
                 return (
                   <div
@@ -597,6 +756,23 @@ export function NotesWorkspace({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(
+                              formatNoteAsMarkdown(note, book),
+                            );
+                            onStatus("Catatan disalin sebagai Markdown.");
+                          }}
+                          title="Salin sebagai Markdown"
+                          className="rounded border p-1 hover:opacity-80"
+                          style={{
+                            borderColor: "var(--hr-border)",
+                            color: "var(--hr-text-muted)",
+                          }}
+                        >
+                          <Copy className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setEditingNote(note)}
                           className="rounded border px-2 py-0.5 hover:opacity-80"
                           style={{
@@ -616,6 +792,7 @@ export function NotesWorkspace({
                               bookAuthor: book?.author ?? "",
                               chapterTitle: note.chapter_title,
                               percentage: note.percentage,
+                              coverUrl: resolveCoverUrl(book),
                             })
                           }
                           title="Kartu Kutipan"
@@ -673,6 +850,7 @@ export function NotesWorkspace({
               bookAuthor: book?.author ?? "",
               chapterTitle: n.chapter_title,
               percentage: n.percentage,
+              coverUrl: resolveCoverUrl(book),
             });
           }}
           onClose={() => setEditingNote(null)}

@@ -20,7 +20,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 pub use exporter::{ExportedAnnotationBundle, ExportedAnnotationRecord};
-pub use package_hdz::HdzManifest;
+pub use package_hdz::{HdzConflictPolicy, HdzManifest};
 pub use vault::LocalVault;
 
 /// Thread-safe unified local SQLite + FTS5 storage handle.

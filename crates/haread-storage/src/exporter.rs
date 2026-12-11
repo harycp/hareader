@@ -474,12 +474,19 @@ fn render_standalone_html(records: &[ExportedAnnotationRecord]) -> String {
     )
 }
 
-/// Generates a clean, multi-page ISO 32000-1 selectable-text vector PDF (A4, Helvetica) in pure Rust.
-/// Every quote, note, title, and metadata string is true selectable vector text (no raster screenshots).
+/// Generates a clean, multi-page ISO 32000-1 selectable-text vector PDF (A4) in pure Rust.
+///
+/// Encoding guarantees:
+/// - True single-byte Windows-1252 / WinAnsi octal escapes (`\ooo`) for all ASCII, CP1252
+///   punctuation (`“”‘’—–…•€™`), and Latin-1 accented glyphs (`é`, `ü`, `ñ`, `ç`, etc.) —
+///   zero UTF-8 mojibake inside `/WinAnsiEncoding` streams.
+/// - For lines containing non-WinAnsi Unicode characters (CJK, Arabic, Cyrillic, Greek, etc.),
+///   wraps the PDF text operator in ISO 32000-1 §14.9.4 `/Span << /ActualText <FEFF...> >> BDC ... EMC`
+///   with exact UTF-16BE payload so copy/paste and search recover 100% of original Unicode text.
 fn render_selectable_vector_pdf(records: &[ExportedAnnotationRecord]) -> Vec<u8> {
     // Prepare wrapped lines: (is_bold, font_size, text)
     let mut lines: Vec<(bool, f32, String)> = Vec::new();
-    lines.push((true, 16.0, "haread - Catatan & Sorotan".to_string()));
+    lines.push((true, 16.0, "haread — Catatan & Sorotan".to_string()));
     lines.push((
         false,
         9.0,
@@ -492,7 +499,7 @@ fn render_selectable_vector_pdf(records: &[ExportedAnnotationRecord]) -> Vec<u8>
             format!("{} ({:.1}%)", r.book_title, r.percentage)
         } else {
             format!(
-                "{} - {} ({:.1}%)",
+                "{} — {} ({:.1}%)",
                 r.book_title, r.chapter_title, r.percentage
             )
         };
@@ -500,7 +507,7 @@ fn render_selectable_vector_pdf(records: &[ExportedAnnotationRecord]) -> Vec<u8>
             lines.push((true, 11.0, w));
         }
         if !r.quote_text.trim().is_empty() {
-            for w in wrap_pdf_line(&format!("\"{}\"", r.quote_text.trim()), 84) {
+            for w in wrap_pdf_line(&format!("“{}”", r.quote_text.trim()), 84) {
                 lines.push((false, 10.0, w));
             }
         }
@@ -538,10 +545,19 @@ fn render_selectable_vector_pdf(records: &[ExportedAnnotationRecord]) -> Vec<u8>
         }
         if !text.is_empty() {
             let font_key = if bold { "F2" } else { "F1" };
-            let escaped = escape_pdf_literal(&to_pdf_winansi(&text));
-            current_stream.push_str(&format!(
-                "BT /{font_key} {size:.1} Tf 48.0 {y:.1} Td ({escaped}) Tj ET\n"
-            ));
+            let (winansi_literal, has_non_winansi) = encode_pdf_winansi_literal(&text);
+            if has_non_winansi {
+                let actual_hex = encode_pdf_utf16be_hex(&text);
+                current_stream.push_str(&format!(
+                    "/Span << /ActualText <{actual_hex}> >> BDC\n\
+                     BT /{font_key} {size:.1} Tf 48.0 {y:.1} Td ({winansi_literal}) Tj ET\n\
+                     EMC\n"
+                ));
+            } else {
+                current_stream.push_str(&format!(
+                    "BT /{font_key} {size:.1} Tf 48.0 {y:.1} Td ({winansi_literal}) Tj ET\n"
+                ));
+            }
         }
         y -= leading;
     }
@@ -659,26 +675,138 @@ fn wrap_pdf_line(input: &str, max_chars: usize) -> Vec<String> {
     out
 }
 
-fn to_pdf_winansi(input: &str) -> String {
-    input
-        .chars()
-        .map(|c| match c {
-            '–' | '—' => '-',
-            '“' | '”' => '"',
-            '‘' | '’' => '\'',
-            '…' => '.',
-            c if (c as u32) >= 32 && (c as u32) <= 126 => c,
-            c if (c as u32) >= 160 && (c as u32) <= 255 => c,
-            _ => ' ',
-        })
-        .collect()
+/// Maps a Unicode scalar value to its exact single Windows-1252 (`/WinAnsiEncoding`) byte.
+fn char_to_winansi_byte(c: char) -> Option<u8> {
+    let code = c as u32;
+    if (0x20..=0x7E).contains(&code) || (0xA0..=0xFF).contains(&code) {
+        return u8::try_from(code).ok();
+    }
+    let cp1252 = match c {
+        '€' => 0x80,
+        '‚' => 0x82,
+        'ƒ' => 0x83,
+        '„' => 0x84,
+        '…' => 0x85,
+        '†' => 0x86,
+        '‡' => 0x87,
+        'ˆ' => 0x88,
+        '‰' => 0x89,
+        'Š' => 0x8A,
+        '‹' => 0x8B,
+        'Œ' => 0x8C,
+        'Ž' => 0x8E,
+        '‘' => 0x91,
+        '’' => 0x92,
+        '“' => 0x93,
+        '”' => 0x94,
+        '•' => 0x95,
+        '–' => 0x96,
+        '—' => 0x97,
+        '˜' => 0x98,
+        '™' => 0x99,
+        'š' => 0x9A,
+        '›' => 0x9B,
+        'œ' => 0x9C,
+        'ž' => 0x9E,
+        'Ÿ' => 0x9F,
+        _ => return None,
+    };
+    Some(cp1252)
 }
 
-fn escape_pdf_literal(input: &str) -> String {
-    input
-        .replace('\\', "\\\\")
-        .replace('(', "\\(")
-        .replace(')', "\\)")
+/// Best-effort Latin-Extended ASCII fallback for glyphs outside CP1252 (used alongside `/ActualText`).
+fn fallback_ascii_for_non_winansi(c: char) -> Option<u8> {
+    match c {
+        'ā' | 'ă' | 'ą' => Some(b'a'),
+        'Ā' | 'Ă' | 'Ą' => Some(b'A'),
+        'ć' | 'ĉ' | 'ċ' | 'č' => Some(b'c'),
+        'Ć' | 'Ĉ' | 'Ċ' | 'Č' => Some(b'C'),
+        'ď' | 'đ' => Some(b'd'),
+        'Ď' | 'Đ' => Some(b'D'),
+        'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => Some(b'e'),
+        'Ē' | 'Ĕ' | 'Ė' | 'Ę' | 'Ě' => Some(b'E'),
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => Some(b'g'),
+        'Ĝ' | 'Ğ' | 'Ġ' | 'Ģ' => Some(b'G'),
+        'ĥ' | 'ħ' => Some(b'h'),
+        'Ĥ' | 'Ħ' => Some(b'H'),
+        'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => Some(b'i'),
+        'Ĩ' | 'Ī' | 'Ĭ' | 'Į' | 'İ' => Some(b'I'),
+        'ĺ' | 'ļ' | 'ľ' | 'ł' => Some(b'l'),
+        'Ĺ' | 'Ļ' | 'Ľ' | 'Ł' => Some(b'L'),
+        'ń' | 'ņ' | 'ň' => Some(b'n'),
+        'Ń' | 'Ņ' | 'Ň' => Some(b'N'),
+        'ō' | 'ŏ' | 'ő' => Some(b'o'),
+        'Ō' | 'Ŏ' | 'Ő' => Some(b'O'),
+        'ŕ' | 'ŗ' | 'ř' => Some(b'r'),
+        'Ŕ' | 'Ŗ' | 'Ř' => Some(b'R'),
+        'ś' | 'ŝ' | 'ş' => Some(b's'),
+        'Ś' | 'Ŝ' | 'Ş' => Some(b'S'),
+        'ţ' | 'ť' | 'ŧ' => Some(b't'),
+        'Ţ' | 'Ť' | 'Ŧ' => Some(b'T'),
+        'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => Some(b'u'),
+        'Ũ' | 'Ū' | 'Ŭ' | 'Ů' | 'Ű' | 'Ų' => Some(b'U'),
+        'ź' | 'ż' => Some(b'z'),
+        'Ź' | 'Ż' => Some(b'Z'),
+        '\t' | '\u{00A0}' | '\u{3000}' => Some(b' '),
+        '「' | '『' | '【' => Some(b'['),
+        '」' | '』' | '】' => Some(b']'),
+        '，' | '、' => Some(b','),
+        '。' => Some(b'.'),
+        '：' => Some(b':'),
+        '；' => Some(b';'),
+        '！' => Some(b'!'),
+        '？' => Some(b'?'),
+        _ => None,
+    }
+}
+
+/// Encodes a Rust UTF-8 string into an ISO 32000-1 PDF literal string using exact single-byte
+/// `/WinAnsiEncoding` octal escapes (`\ooo`) for bytes >= 0x80.
+/// Returns `(encoded_literal, had_non_winansi_chars)`.
+fn encode_pdf_winansi_literal(input: &str) -> (String, bool) {
+    let mut out = String::with_capacity(input.len() + 16);
+    let mut had_non_winansi = false;
+
+    let push_byte = |buf: &mut String, byte: u8| match byte {
+        b'\\' => buf.push_str("\\\\"),
+        b'(' => buf.push_str("\\("),
+        b')' => buf.push_str("\\)"),
+        0x20..=0x7E => buf.push(byte as char),
+        other => {
+            use std::fmt::Write as _;
+            let _ = write!(buf, "\\{other:03o}");
+        }
+    };
+
+    for ch in input.chars() {
+        if let Some(byte) = char_to_winansi_byte(ch) {
+            push_byte(&mut out, byte);
+        } else {
+            had_non_winansi = true;
+            if let Some(fb) = fallback_ascii_for_non_winansi(ch) {
+                push_byte(&mut out, fb);
+            } else {
+                // Emit subtle placeholder glyph while `/ActualText` preserves exact Unicode selection
+                push_byte(&mut out, b'?');
+            }
+        }
+    }
+
+    (out, had_non_winansi)
+}
+
+/// Encodes a string as UTF-16BE with BOM (`FEFF...`) hex for PDF `/ActualText`.
+fn encode_pdf_utf16be_hex(input: &str) -> String {
+    use std::fmt::Write as _;
+    let mut hex = String::with_capacity(4 + input.len() * 4);
+    hex.push_str("FEFF");
+    let mut buf = [0u16; 2];
+    for ch in input.chars() {
+        for unit in ch.encode_utf16(&mut buf) {
+            let _ = write!(hex, "{unit:04X}");
+        }
+    }
+    hex
 }
 
 fn escape_html(input: &str) -> String {
@@ -910,5 +1038,44 @@ mod tests {
                 .quote_text
                 .contains("\"quotes\", commas,\nand a newline")
         );
+    }
+
+    #[test]
+    fn pdf_export_encodes_winansi_single_bytes_and_actual_text_for_unicode() {
+        // Pure Latin-1 / CP1252 accented & typographic chars must encode as exact single WinAnsi octals
+        let (encoded, has_non_winansi) = encode_pdf_winansi_literal("Café — “über” … €");
+        assert!(!has_non_winansi);
+        // é = 0xE9 = octal 351; — = 0x97 = octal 227; “ = 0x93 = octal 223; ü = 0xFC = octal 374; € = 0x80 = octal 200
+        assert!(encoded.contains("\\351"));
+        assert!(encoded.contains("\\227"));
+        assert!(encoded.contains("\\223"));
+        assert!(encoded.contains("\\374"));
+        assert!(encoded.contains("\\200"));
+        assert!(!encoded.contains("\\303")); // Must NOT contain UTF-8 lead byte!
+
+        // CJK / Unicode text must emit /ActualText <FEFF...> inside the PDF stream
+        let rec = ExportedAnnotationRecord {
+            id: "n-zh".to_string(),
+            book_id: "b1".to_string(),
+            book_title: "三体".to_string(),
+            book_author: "刘慈欣".to_string(),
+            book_md5: "md5-zh".to_string(),
+            chapter_title: "第一章".to_string(),
+            chapter_index: 0,
+            quote_text: "给岁月以文明".to_string(),
+            note_content: "Résumé: café".to_string(),
+            content_format: NoteContentFormat::Text,
+            highlight_style: HighlightStyle::Background,
+            color_hex: "#fef3cd".to_string(),
+            percentage: 10.0,
+            cfi: None,
+            range_json: "{}".to_string(),
+            tags: Vec::new(),
+            created_at: "2026-12-11T00:00:00Z".to_string(),
+        };
+        let pdf_bytes = render_selectable_vector_pdf(&[rec]);
+        let pdf_str = String::from_utf8_lossy(&pdf_bytes);
+        assert!(pdf_str.contains("/ActualText <FEFF"));
+        assert!(pdf_str.contains("\\351")); // Résumé café
     }
 }
