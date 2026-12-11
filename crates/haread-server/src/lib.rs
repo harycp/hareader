@@ -5,7 +5,7 @@
 //! - `modules/<feature>/usecase/` — Pure business orchestration depending only on ports.
 //! - `modules/<feature>/handler/` — Thin Axum HTTP adapters calling `usecase/` (never `repository/`).
 //! - `modules/<feature>/repository/` — Database adapters implementing `ports.rs` (zero HTTP imports).
-//! - `pkg/` — Shared infrastructure primitives (`cache`, `error`, `mailer`, `middleware`, `response`, `security`, `storage`).
+//! - `pkg/` — Shared infrastructure primitives (`cache`, `database`, `error`, `mailer`, `middleware`, `response`, `security`, `storage`).
 
 pub mod config;
 pub mod domain;
@@ -17,9 +17,19 @@ use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer, trace::TraceLaye
 
 use crate::{
     config::AppConfig,
+    modules::{
+        auth::repository::postgres::PostgresAuthRepository,
+        books::repository::catalog::ExternalCatalogRepository,
+        media::repository::postgres::PostgresMediaRepository,
+        sync::repository::postgres::PostgresSyncRepository,
+    },
     pkg::{
-        cache::HybridCache, error::AppResult, mailer::AppMailer,
-        middleware::correlation_id::correlation_id_middleware, storage::CloudinaryClient,
+        cache::HybridCache,
+        database::PgDatabase,
+        error::AppResult,
+        mailer::AppMailer,
+        middleware::correlation_id::correlation_id_middleware,
+        storage::{CloudinaryClient, R2Presigner},
     },
 };
 
@@ -28,21 +38,40 @@ const MAX_HTTP_BODY_BYTES: usize = 28 * 1024 * 1024;
 #[derive(Clone)]
 pub struct AppState {
     pub config: AppConfig,
+    pub db: PgDatabase,
     pub cache: HybridCache,
     pub mailer: AppMailer,
     pub cloudinary: CloudinaryClient,
+    pub r2: R2Presigner,
+    pub auth_repo: PostgresAuthRepository,
+    pub media_repo: PostgresMediaRepository,
+    pub sync_repo: PostgresSyncRepository,
+    pub catalog_repo: ExternalCatalogRepository,
 }
 
 impl AppState {
     pub fn from_config(config: AppConfig) -> AppResult<Self> {
+        let db = PgDatabase::from_optional_url(config.database_url.as_ref())?;
         let cache = HybridCache::from_config(&config.redis)?;
         let mailer = AppMailer::from_config(&config.smtp);
         let cloudinary = CloudinaryClient::from_config(&config.cloudinary)?;
+        let r2 = R2Presigner::from_config(&config.r2);
+        let auth_repo = PostgresAuthRepository::new(db.clone());
+        let media_repo = PostgresMediaRepository::new(db.clone());
+        let sync_repo = PostgresSyncRepository::new(db.clone());
+        let catalog_repo = ExternalCatalogRepository::new();
+
         Ok(Self {
             config,
+            db,
             cache,
             mailer,
             cloudinary,
+            r2,
+            auth_repo,
+            media_repo,
+            sync_repo,
+            catalog_repo,
         })
     }
 }
@@ -50,8 +79,11 @@ impl AppState {
 pub fn build_router(state: AppState) -> Router {
     let api_v1 = Router::new()
         .nest("/auth", modules::auth::handler::routes())
+        .nest("/books", modules::books::handler::routes())
         .nest("/media", modules::media::handler::routes())
-        .nest("/mail", modules::mail::handler::routes());
+        .nest("/mail", modules::mail::handler::routes())
+        .nest("/storage", modules::storage::handler::routes())
+        .nest("/sync", modules::sync::handler::routes());
 
     Router::new()
         .merge(modules::system::handler::routes())

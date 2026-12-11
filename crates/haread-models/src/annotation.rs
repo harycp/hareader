@@ -273,6 +273,8 @@ pub struct ReadingProgress {
     pub snippet_text: Option<String>,
     pub device_id: Option<String>,
     pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// Daily reading time ledger for statistics & streaks.
@@ -286,6 +288,8 @@ pub struct ReadingSession {
     pub duration_seconds: i64,
     pub device_id: Option<String>,
     pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// Bucketed reading chart data point.

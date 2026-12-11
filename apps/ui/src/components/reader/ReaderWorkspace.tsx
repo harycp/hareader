@@ -16,6 +16,7 @@ import {
   MessageSquare,
   RotateCcw,
   Search,
+  Send,
   SlidersHorizontal,
   Trash2,
   X,
@@ -171,6 +172,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const persistProgress = useHareadStore((s) => s.persistProgress);
   const refreshLibrary = useHareadStore((s) => s.refreshLibrary);
   const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
+  const setKindleModalBook = useHareadStore((s) => s.setKindleModalBook);
 
   const [tocOpen, setTocOpen] = useState(true);
   const [leftTab, setLeftTab] = useState<LeftPanelTab>("toc");
@@ -2142,6 +2144,16 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             style={{ width: 32, height: 32 }}
           >
             <ListTree className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setKindleModalBook(session.book)}
+            title="Kirim buku ini ke Kindle"
+            className="hr-icon-btn"
+            style={{ width: 32, height: 32 }}
+          >
+            <Send className="h-4 w-4" />
           </button>
 
           {isReflowable && (

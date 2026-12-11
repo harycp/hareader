@@ -8,6 +8,7 @@ import {
   Highlighter,
   Moon,
   Package,
+  RefreshCw,
   Search,
   Settings,
   Sun,
@@ -39,6 +40,7 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
   const openBookInTab = useHareadStore((s) => s.openBookInTab);
   const refreshLibrary = useHareadStore((s) => s.refreshLibrary);
   const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
+  const runSyncNow = useHareadStore((s) => s.runSyncNow);
 
   const [filter, setFilter] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -72,6 +74,13 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
             }
           });
         },
+      },
+      {
+        id: "sync-now",
+        label: "Sinkronkan pustaka sekarang",
+        category: "Cloud",
+        icon: <RefreshCw className="h-4 w-4" />,
+        run: () => void runSyncNow(),
       },
       {
         id: "nav-books",
@@ -154,6 +163,7 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
     importViaDialog,
     onRequestImportHdz,
     openBookInTab,
+    runSyncNow,
     setActiveNav,
     refreshLibrary,
     setStatusMessage,

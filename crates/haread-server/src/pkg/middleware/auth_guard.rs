@@ -18,6 +18,7 @@ use crate::{
 pub struct AuthUserContext {
     pub user_id: Uuid,
     pub email: String,
+    pub device_id: Option<String>,
 }
 
 impl FromRequestParts<AppState> for AuthUserContext {
@@ -50,9 +51,18 @@ impl FromRequestParts<AppState> for AuthUserContext {
             AppError::unauthorized(ErrorReason::Unauthorized, "Subject token tidak valid")
         })?;
 
+        let header_device = parts
+            .headers
+            .get("x-device-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(ToString::to_string);
+
         Ok(Self {
             user_id,
             email: claims.email,
+            device_id: claims.device_id.or(header_device),
         })
     }
 }

@@ -50,12 +50,13 @@ impl StorageEngine {
     ) -> HareadResult<Option<BookStyleOverride>> {
         let conn = self.lock_conn()?;
         conn.query_row(
-            "SELECT book_id, enabled, style_json, custom_css, updated_at \
-             FROM book_style_overrides WHERE book_id = ?1",
+            "SELECT book_id, enabled, style_json, custom_css, updated_at, deleted_at \
+             FROM book_style_overrides WHERE book_id = ?1 AND deleted_at IS NULL",
             params![book_id],
             |row| {
                 let raw_json: String = row.get(2)?;
                 let updated_str: String = row.get(4)?;
+                let deleted_str: Option<String> = row.get(5)?;
                 Ok(BookStyleOverride {
                     book_id: row.get(0)?,
                     enabled: row.get::<_, i32>(1)? != 0,
@@ -63,6 +64,7 @@ impl StorageEngine {
                         .unwrap_or_else(|_| serde_json::json!({})),
                     custom_css: row.get(3)?,
                     updated_at: parse_dt(updated_str),
+                    deleted_at: deleted_str.map(parse_dt),
                 })
             },
         )
@@ -77,17 +79,19 @@ impl StorageEngine {
         let conn = self.lock_conn()?;
         let mut saved = override_cfg.clone();
         saved.updated_at = Utc::now();
+        saved.deleted_at = None;
         let style_json = serde_json::to_string(&saved.style_patch)?;
 
         conn.execute(
             r#"
-            INSERT INTO book_style_overrides (book_id, enabled, style_json, custom_css, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5)
+            INSERT INTO book_style_overrides (book_id, enabled, style_json, custom_css, updated_at, deleted_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, NULL)
             ON CONFLICT(book_id) DO UPDATE SET
                 enabled = excluded.enabled,
                 style_json = excluded.style_json,
                 custom_css = excluded.custom_css,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                deleted_at = NULL
             "#,
             params![
                 saved.book_id,
@@ -104,9 +108,10 @@ impl StorageEngine {
 
     pub fn delete_book_style_override(&self, book_id: &str) -> HareadResult<()> {
         let conn = self.lock_conn()?;
+        let now = Utc::now().to_rfc3339();
         conn.execute(
-            "DELETE FROM book_style_overrides WHERE book_id = ?1",
-            params![book_id],
+            "UPDATE book_style_overrides SET deleted_at = ?1, updated_at = ?1 WHERE book_id = ?2",
+            params![now, book_id],
         )
         .map_err(|e| HareadError::StorageError(e.to_string()))?;
         Ok(())

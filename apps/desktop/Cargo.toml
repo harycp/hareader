@@ -21,8 +21,13 @@ haread-formats.workspace = true
 haread-models.workspace = true
 haread-services.workspace = true
 haread-storage.workspace = true
+haread-sync.workspace = true
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "builder", "smtp-transport", "hostname"] }
 serde.workspace = true
+serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 uuid.workspace = true

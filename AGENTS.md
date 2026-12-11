@@ -9,10 +9,11 @@ This document defines the authoritative architecture, Clean Architecture boundar
 1. **Never Auto-Commit or Push**: Never run `git commit`, `git push`, or destructive git commands unless explicitly instructed by the user. Present changes and verification results so the user controls git history.
 2. **Strict Brand Hygiene**: This repository is exclusively **haread**. Do not introduce third-party reader/editor brand names in identifiers, CSS variables, theme enums, comments, filenames, or UI copy. All theme tokens use the `--hr-*` prefix and `.font-mono-hr` utility class.
 3. **Zero Secrets in Client Binaries**: Never embed database credentials (`DATABASE_URL`), JWT signing keys, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDINARY_API_SECRET`, or `R2_SECRET_ACCESS_KEY` inside `apps/desktop` or `apps/ui`. All privileged cloud operations execute exclusively in `crates/haread-server` (Gateway Mode) and wrap secrets in `secrecy::SecretString`.
-4. **Strict Clean Architecture Boundaries (`crates/haread-server`)**: Layer rules are enforced automatically by `crates/haread-server/tests/architecture_boundaries.rs`. Never bypass them (see Section 4).
-5. **No Direct DB/FS Access from WebView**: `apps/ui` must never touch SQLite or the local filesystem directly. All persistence, indexing, exports, snapshots, and file streaming go through typed Tauri IPC commands (`apps/desktop/src/lib.rs`) and the `haread://` custom protocol.
-6. **Vault Path Containment**: Any filesystem operation on user books, covers, fonts, or snapshots must pass through `haread_storage::LocalVault::validate_child_path` to prevent path traversal outside the vault root.
-7. **Search Before Creating**: Check existing crates, vertical slices, models, and hooks before adding new modules or utility files.
+4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (Gateway `access_token`/`refresh_token`, WebDAV password, BYO S3/R2 `secret_access_key`, Personal SMTP password) **MUST** live solely in the OS Keyring under service `"haread.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
+5. **Strict Clean Architecture Boundaries (`crates/haread-server`)**: Layer rules are enforced automatically by `crates/haread-server/tests/architecture_boundaries.rs`. Never bypass them (see Section 4).
+6. **No Direct DB/FS Access from WebView**: `apps/ui` must never touch SQLite or the local filesystem directly. All persistence, indexing, exports, snapshots, sync, and file streaming go through typed Tauri IPC commands (`apps/desktop/src/lib.rs`) and the `haread://` custom protocol.
+7. **Vault Path Containment**: Any filesystem operation on user books, covers, fonts, or snapshots must pass through `haread_storage::LocalVault::validate_child_path` to prevent path traversal outside the vault root.
+8. **Search Before Creating**: Check existing crates, vertical slices, models, and hooks before adding new modules or utility files.
 
 ---
 
@@ -24,21 +25,23 @@ Run all Rust commands from the workspace root (`haread/`) and UI commands from `
 
 ```bash
 # --- Rust Workspace ---
-cargo fmt --all -- --check                                         # Enforce rustfmt.toml (max_width=100, reorder_imports)
+cargo fmt --all -- --check                                                      # Enforce rustfmt.toml (max_width=100, reorder_imports)
 cargo clippy --workspace --exclude haread-desktop --all-targets -- -D warnings  # Zero-warning strict lints (clippy.toml)
-cargo check --workspace                                            # Type-check all 7 crates (including Tauri desktop host)
-cargo test --workspace --exclude haread-desktop                    # Unit tests + Clean Architecture boundary & HTTP contract tests
-cargo run -p haread-server --bin api                               # Run the local Rust API Gateway (default 127.0.0.1:8787)
+cargo clippy -p haread-desktop -- -D warnings                                   # Strict lints on Tauri desktop host
+cargo check --workspace                                                         # Type-check all 7 crates (including Tauri desktop host)
+cargo test --workspace --exclude haread-desktop                                 # Unit tests + Clean Architecture boundary & HTTP contract tests
+cargo run -p haread-server --bin api                                            # Run the local Rust API Gateway (default 127.0.0.1:8787)
 
 # --- Frontend UI (apps/ui) ---
-pnpm --dir apps/ui install                                         # Install frontend dependencies (pnpm-workspace.yaml allowBuilds)
-pnpm --dir apps/ui typecheck                                       # TypeScript strict check (tsc --noEmit)
-pnpm --dir apps/ui build                                           # Production bundle (tsc + vite build -> apps/ui/dist)
-pnpm --dir apps/ui dev                                             # Vite dev server on http://127.0.0.1:1420
+pnpm --dir apps/ui install                                                      # Install frontend dependencies (pnpm-workspace.yaml allowBuilds)
+pnpm --dir apps/ui typecheck                                                    # TypeScript strict check (tsc --noEmit)
+pnpm --dir apps/ui build                                                        # Production bundle (tsc + vite build -> apps/ui/dist)
+pnpm --dir apps/ui dev                                                          # Vite dev server on http://127.0.0.1:1420
 
-# --- Desktop App (Tauri v2) ---
-pnpm --dir apps/ui tauri dev                                       # Launch desktop app with HMR
-pnpm --dir apps/ui tauri build                                     # Build release desktop installers
+# --- Desktop App (Tauri v2, run from apps/desktop) ---
+..\ui\node_modules\.bin\tauri dev                                               # Launch desktop app with HMR
+..\ui\node_modules\.bin\tauri build --no-bundle --debug                         # Build debug Windows desktop binary
+..\ui\node_modules\.bin\tauri build                                             # Build release desktop installers
 ```
 
 ### Workspace Quality Configs
@@ -53,49 +56,50 @@ pnpm --dir apps/ui tauri build                                     # Build relea
 
 ## 3. Workspace Architecture
 
-`haread` follows a **Rust-First Dual-Layer Architecture**: ~85% of application logic (parsing, archive streaming, CFI 1.1 parsing/ordering, Markdown/HTML sanitization, PDF metadata, SQLite FTS5 indexing, in-book search, reading statistics aggregation, multi-format export/import, `.hdz` packaging, WAL-safe snapshots, delta sync, authentication, and networking) resides in platform-agnostic Rust crates shared between Desktop (current focus) and Android (Phase 6 via Tauri v2 Mobile).
+`haread` follows a **Rust-First Dual-Layer Architecture**: ~85% of application logic (parsing, archive streaming, CFI 1.1 parsing/ordering, Markdown/HTML sanitization, PDF metadata, SQLite FTS5 indexing, in-book search, reading statistics aggregation, multi-format export/import, `.hdz` packaging, WAL-safe snapshots, offline-first delta sync, WebDAV/S3/LocalFolder/Gateway drivers, online metadata lookup, authentication, and networking) resides in platform-agnostic Rust crates shared between Desktop (current focus) and Android (Phase 6 via Tauri v2 Mobile).
 
 ```text
 haread/
-├── Cargo.toml                              # Rust Cargo Workspace root (edition 2024, uuid v4+v7, release profile)
-├── rustfmt.toml                            # Code formatting rules
-├── clippy.toml                             # Cognitive complexity & function signature lint thresholds
-├── deny.toml                               # Dependency security & license audit config
-├── .cargo/config.toml                      # Space-free target-dir outside synced directories
-├── .env.example                            # Complete server & client env contract
+├── Cargo.toml                                    # Rust Cargo Workspace root (edition 2024, uuid v4+v7, release profile)
+├── rustfmt.toml                                  # Code formatting rules
+├── clippy.toml                                   # Cognitive complexity & function signature lint thresholds
+├── deny.toml                                     # Dependency security & license audit config
+├── .cargo/config.toml                            # Space-free target-dir outside synced directories
+├── .env.example                                  # Complete server & client env contract
 ├── database/
 │   └── migrations/
-│       ├── 001_initial_schema.sql          # Standard PostgreSQL schema (Manual Auth + Sync + Cloudinary + R2)
-│       └── 002_phase2_annotations_and_styles.sql  # Phase 2 PostgreSQL parity (bookmarks, styles, sessions, text_rules)
+│       ├── 001_initial_schema.sql                # Standard PostgreSQL schema (Manual Auth + Sync + Cloudinary + R2)
+│       ├── 002_phase2_annotations_and_styles.sql # Phase 2 PostgreSQL parity (bookmarks, styles, sessions, text_rules)
+│       └── 003_phase3_sync_parity.sql            # Phase 3 PostgreSQL parity (sync cursors, book/cover keys, devices)
 ├── crates/
-│   ├── haread-models/                      # Pure domain structs (Book, Note, TextAnchor, PdfInkPage, TextRule, Stats, Config)
-│   ├── haread-formats/                     # BookDocument trait, detector, CFI 1.1, Markdown sanitizer, CSS/SVG sanitizer, search, parsers
-│   ├── haread-storage/                     # SQLite WAL + FTS5 (v2), LocalVault, notes/bookmarks/styles/stats repos, exporter, .hdz, snapshots
-│   ├── haread-sync/                        # Offline-first DeltaSyncEngine, conflict resolution, RemoteObjectStore (R2/WebDAV)
-│   ├── haread-services/                    # Client-side HareadApiClient (ApiEnvelope) & BYO AI OpenAI-compatible presets
-│   └── haread-server/                      # Clean Architecture Axum Gateway API (bin: api)
+│   ├── haread-models/                            # Pure domain structs (Book, Note, Auth, Sync, Metadata, Config)
+│   ├── haread-formats/                           # BookDocument trait, detector, CFI 1.1, Markdown/CSS/SVG sanitizer, parsers
+│   ├── haread-storage/                           # SQLite WAL + FTS5 (v3), LocalVault, repos, exporter, .hdz, snapshots, sync_repo
+│   ├── haread-sync/                              # Offline-first DeltaSyncEngine, conflict resolution, drivers (GatewayR2/WebDAV/S3R2/LocalFolder)
+│   ├── haread-services/                          # Client-side HareadApiClient (ApiEnvelope), MetadataLookup (OpenLibrary/GoogleBooks), Personal SMTP, BYO AI
+│   └── haread-server/                            # Clean Architecture Axum Gateway API (bin: api)
 ├── apps/
-│   ├── desktop/                            # Tauri v2 host (62 IPC commands, BookSessionPool, haread:// range protocol, auto-snapshot)
-│   └── ui/                                 # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
+│   ├── desktop/                                  # Tauri v2 host (85 IPC commands, BookSessionPool, KeyringVault, SyncManager, haread:// protocol)
+│   └── ui/                                       # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
 └── docs/
-    ├── INFRASTRUCTURE_SETUP.md             # Free-tier deployment & credentials setup guide
-    └── QUIET_IVORY_DESIGN_SYSTEM.md        # Canonical 'Quiet Ivory' UI design system specification
+    ├── INFRASTRUCTURE_SETUP.md                   # Free-tier deployment & credentials setup guide
+    └── QUIET_IVORY_DESIGN_SYSTEM.md              # Canonical 'Quiet Ivory' UI design system specification
 ```
 
 ### Crate Dependency Boundaries
 
 - `haread-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
 - `haread-formats`: Depends on `haread-models` + pure format/archive parsers (`zip`, `tar`, `sevenz-rust`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`). Remains UI-agnostic and compiles cleanly on Desktop and Android.
-- `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations, FTS5 sync updates, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, and WAL-safe `VACUUM INTO` snapshots.
-- `haread-sync`: Depends on `haread-models` (+ `haread-storage` & `reqwest` when sync orchestration is wired). Never embeds vendor-specific auth SDKs.
-- `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>`) and user-configured BYO AI endpoints.
+- `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 3`), FTS5 sync updates, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots, and `sync_repo` delta change-log/watermark/tombstone tracking.
+- `haread-sync`: Depends on `haread-models`, `haread-storage`, `haread-services`, `reqwest`, `hmac`/`sha2` (SigV4), `quick-xml` (WebDAV `PROPFIND`), and `tokio`. Implements `RemoteStoreDriver` (`GatewayR2Driver`, `WebDavDriver`, `S3R2Driver`, `LocalFolderDriver`) and two-phase `DeltaSyncEngine` (Push -> Pull -> Binary E-Book Sync -> Advance Cursor -> Reindex FTS5). Never embeds vendor-specific auth SDKs.
+- `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), and user-configured BYO AI endpoints.
 - `haread-server`: Standalone Clean Architecture server binary (`api`) and library crate. Never imported by `apps/desktop`.
 
 ---
 
 ## 4. Backend Clean Architecture (`crates/haread-server`)
 
-`crates/haread-server` implements **Clean Architecture + Hexagonal Ports & Adapters** with vertical feature slices:
+`crates/haread-server` implements **Clean Architecture + Hexagonal Ports & Adapters** with 7 vertical feature slices:
 
 ```text
 crates/haread-server/
@@ -103,23 +107,24 @@ crates/haread-server/
 │   ├── bin/api.rs                  # Binary entrypoint: dotenvy, JSON tracing, graceful Ctrl+C/SIGTERM shutdown
 │   ├── lib.rs                      # AppState + build_router() with CORS, Trace, CatchPanic, CorrelationId
 │   ├── config/mod.rs               # Typed AppConfig with secrecy::SecretString
-│   ├── domain/                     # Pure entities & camelCase DTOs (auth, mail, media, system)
-│   ├── modules/                    # Vertical feature slices (auth, mail, media, system)
+│   ├── domain/                     # Pure entities & camelCase DTOs (auth, books, mail, media, storage, sync, system)
+│   ├── modules/                    # Vertical feature slices: auth, books, mail, media, storage, sync, system
 │   │   └── <feature>/
 │   │       ├── mod.rs
 │   │       ├── ports.rs            # Persistence/service port traits
 │   │       ├── handler/            # Thin Axum HTTP routers & extractors (calls usecase/ only)
 │   │       ├── usecase/            # Pure business orchestration (unit-testable with mock ports)
-│   │       └── repository/         # PostgreSQL adapters implementing ports.rs
+│   │       └── repository/         # PostgreSQL / upstream HTTP adapters implementing ports.rs
 │   └── pkg/                        # Shared infrastructure primitives
 │       ├── cache/                  # CachePort + HybridCache (Moka L1 + Upstash Redis REST L2)
 │       ├── constants/              # Timeouts, rate-limit caps, headers, defaults
+│       ├── database/               # PostgreSQL PgPool setup + connection config
 │       ├── error/                  # AppError, AppResult, ResponseCode, SuccessReason, ErrorReason, FieldViolation
 │       ├── mailer/                 # MailerPort + AppMailer (Gmail SMTP lettre / Console dev adapter)
 │       ├── middleware/             # correlation_id (tokio::task_local! UUIDv7) + auth_guard (Bearer JWT)
 │       ├── response/               # Unified ApiResponse<T> envelope + IntoResponse for ApiResponse & AppError
 │       ├── security/               # Argon2id password hashing, HS256 JWT, 6-digit OTP + SHA-256
-│       └── storage/                # CoverStoragePort + CloudinaryClient (SHA-256 signing & constant-time verify)
+│       └── storage/                # CoverStoragePort (Cloudinary) & ObjectStoragePort (Cloudflare R2 SigV4 presigner)
 └── tests/
     └── architecture_boundaries.rs  # Automated static layer-violation scanner + HTTP envelope contract tests
 ```
@@ -153,7 +158,7 @@ Every JSON response from `haread-server` uses camelCase `ApiResponse<T>` and ech
 
 - Begin every module with a concise `//!` doc comment explaining its boundary and purpose.
 - Annotate pure constructors and getters with `#[must_use]`.
-- Wrap all secrets (`DATABASE_URL`, JWT secrets, SMTP password, Upstash token, Cloudinary API secret) in `secrecy::SecretString`.
+- Wrap all secrets (`DATABASE_URL`, JWT secrets, SMTP password, Upstash token, Cloudinary API secret, R2 secret access key) in `secrecy::SecretString`.
 - Use `Uuid::now_v7()` for time-ordered primary IDs and correlation IDs.
 - Never serialize `AppError::internal_source` to HTTP clients; log it server-side with `correlation_id`.
 
@@ -209,26 +214,36 @@ When modifying reader highlights, search hits, notes, text replacement rules, se
 
 ---
 
-## 6. Adding IPC Commands (`apps/desktop` ↔ `apps/ui`)
+## 6. Adding IPC Commands & Sync Event Contracts (`apps/desktop` ↔ `apps/ui`)
 
 Every new IPC command requires synchronized updates in **all three places**:
 
-1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **62 commands** covering library, shelves, reading sessions, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, and full vault backup/restore).
-   - Validate all user-supplied IDs, queries, and paths before invoking storage/format engines.
-   - Return `Result<T, String>` (or `Result<tauri::ipc::Response, String>` for binary streams), mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files.
+1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **85 commands** covering library, shelves, reading sessions, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, full vault backup/restore, Gateway auth/OTP/devices, dual-mode cloud sync, online metadata lookup/edit, and Send-to-Kindle).
+   - Validate all user-supplied IDs, queries, and paths before invoking storage/format/sync engines.
+   - Return `Result<T, String>` (or `Result<tauri::ipc::Response, String>` for binary streams), mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files or network failures.
 2. **Capabilities** in `apps/desktop/capabilities/default.json` if the command requires additional Tauri plugin permissions.
 3. **Typed TypeScript wrapper** in `apps/ui/src/lib/tauri.ts` with a safe browser-preview fallback (`isTauriRuntime()`).
+
+### Phase 3 Client Sync Orchestrator & Wire Invariants
+
+- **`apps/desktop/src/sync_manager.rs`**: Singleflight-guarded `SyncManager` (`tokio::sync::Mutex` + `AtomicBool`) managing startup sync, periodic background sync loop, manual `sync_now`, `test_sync_connection`, auth token refresh/persistence, and emitting `haread://sync-updated` and `haread://auth-updated` Tauri events to update Zustand live without polling.
+- **Exact `serde` Wire Shapes (`crates/haread-models`)**:
+  - `AuthUser` & `AuthSessionStatus`: `#[serde(rename_all = "camelCase")]` (`displayName`, `emailVerifiedAt`, `needsReauth`, `deviceId`, `gatewayUrl`).
+  - `SyncProviderKind`: `#[serde(rename_all = "snake_case")]` -> `"none" | "haread_cloud" | "web_dav" | "s3_r2" | "local_folder"` (note `"web_dav"`).
+  - `ConflictStrategy`: `#[serde(rename_all = "lowercase")]` -> `"lastwritewins" | "preferlocal" | "prefercloud"`.
+  - `SendToKindleMode`: `#[serde(rename_all = "snake_case")]` -> `"gateway" | "personal_smtp"`.
+- **Send-to-Kindle Boundary**: Enforces an explicit **50 MB** (`52_428_800` bytes) file limit and recipient `@kindle.com` / `@free.kindle.com` validation in both Rust (`haread-server`, `haread-services`, `apps/desktop`) and `SendToKindleModal.tsx`.
 
 ---
 
 ## 7. Visual Design System (**Quiet Ivory**), Bookshelf UX & Frontend State Laws (`apps/ui`)
 
-> **Canonical Specification**: Read [`docs/QUIET_IVORY_DESIGN_SYSTEM.md`](docs/QUIET_IVORY_DESIGN_SYSTEM.md) before designing or modifying any UI component, menu, popover, drawer, or reader screen.
+> **Canonical Specification**: Read [`docs/QUIET_IVORY_DESIGN_SYSTEM.md`](docs/QUIET_IVORY_DESIGN_SYSTEM.md) before designing or modifying any UI component, menu, popover, drawer, modal, or reader screen.
 
 ### 7.1 Visual Craftsmanship & Anti-Synthetic UI Law (Mandatory)
 
 1. **Zero Blue/Indigo UI Chrome**:
-   - Workspace themes (`obsidian_dark`, `paper_light`, `warm_sepia`) **MUST NEVER** use saturated blue, indigo, or neon accent hues (`#5c78e2`, `#74ade8`, glowing blue borders, blue-tinted slates, or browser-default blue range inputs) anywhere in application chrome, buttons, active tabs, sidebars, or sliders.
+   - Workspace themes (`obsidian_dark`, `paper_light`, `warm_sepia`) **MUST NEVER** use saturated blue, indigo, or neon accent hues (`#5c78e2`, `#74ade8`, `bg-blue-*`, `text-blue-*`, `border-blue-*`, `ring-blue-*`, glowing blue borders, blue-tinted slates, or browser-default blue range inputs) anywhere in application chrome, buttons, active tabs, sidebars, Cloud forms, modals, or sliders.
    - All themes use **true neutral carbon/charcoal and warm editorial paper monochrome** so book covers and book typography remain the sole chromatic focal points, allowing comfortable multi-hour reading sessions without eye fatigue:
      - `obsidian_dark`: True neutral carbon (`--hr-bg: #18181a`, `--hr-surface: #202023`, `--hr-elevated: #28282c`, `--hr-tab-bar: #141416`, `--hr-border: #2e2e33`, `--hr-text: #ececef`, `--hr-text-muted: #9a9aa2`, `--hr-accent: #e4e4e7`, `--hr-accent-fg: #141416`, `--hr-selected: rgba(255, 255, 255, 0.08)`).
      - `paper_light`: Warm editorial paper (`--hr-bg: #f6f6f4`, `--hr-surface: #eeeeea`, `--hr-elevated: #ffffff`, `--hr-tab-bar: #eaeae5`, `--hr-border: #e1e1db`, `--hr-text: #1c1c1e`, `--hr-text-muted: #68686f`, `--hr-accent: #2c2c30`, `--hr-accent-fg: #ffffff`, `--hr-selected: rgba(0, 0, 0, 0.065)`).
@@ -236,14 +251,17 @@ Every new IPC command requires synchronized updates in **all three places**:
 2. **Cover-First Bookshelf Architecture**:
    - Never wrap book items in boxy bordered cards with duplicate metadata or rows of tiny clutter icons.
    - In **Cover Grid** mode (default), the physical book cover (`aspect-[2/3.05]`, crisp `rounded-[4px]`, subtle left book-spine crease + soft realistic elevation shadow, gentle hover lift) sits directly on the `--hr-bg` canvas.
-   - Beneath the cover: clean 1–2 line title + a quiet meta row (`4.3%` / `Baru` / `Selesai` on the left and a single **`•••` context menu trigger** on the right).
+   - Beneath the cover: clean 1–2 line title + a quiet meta row (`4.3%` / `Baru` / `Selesai` on the left and a single **`•••` context menu trigger** on the right, exposing `Edit Metadata & Sampul`, `Kirim ke Kindle`, shelves, `.hdz`, and trash actions).
    - Books without an embedded cover image must render an editorial typographic book cover (`EmptyCover`) — never overlapping badges or wireframe boxes — and PDF books without covers must automatically extract and persist a crisp Page 1 JPEG cover thumbnail in the background.
 3. **Human-Centric Chrome (No Developer Debug Jargon)**:
-   - Never expose internal implementation strings (`Local SQLite FTS5`, `Vault: C:\Users\...`, `Tabs: 0`, `(SQLite FTS5)`) in the main header, search bar, or bookshelf footer. Keep diagnostic paths exclusively inside Settings.
-   - Top bar uses a clean unified layout: sidebar toggle + brand wordmark + pill search bar on the left, subtle open-book pills in the middle, and sort/theme/settings + monochrome pill **Impor** button on the right.
-   - Left navigation rail uses generous spacing, rounded-right pill active indicators, collapsible `Rak Buku` section, and bottom-anchored `Statistik Baca`.
+   - Never expose internal implementation strings (`Local SQLite FTS5`, `Vault: C:\Users\...`, `Tabs: 0`, `(SQLite FTS5)`, `WAL-Safe`) in the main header, search bar, Cloud Sync UI, modals, or bookshelf footer. Keep diagnostic paths exclusively inside Settings.
+   - Top bar uses a clean unified layout: sidebar toggle + brand wordmark + pill search bar on the left, subtle open-book pills in the middle, and header sync indicator + sort/theme/settings + monochrome pill **Impor** button on the right.
+   - Left navigation rail uses generous spacing, rounded-right pill active indicators, collapsible `Rak Buku` section, `Cloud & Sinkronisasi`, and bottom-anchored `Statistik Baca`.
    - Bottom bookshelf bar provides a `Statistik Baca` shortcut on the left, and a **Cover Size Zoom Slider** (`120px`–`220px`), `Total X buku`, status filter (`Semua` / `Belum Dibaca` / `Sedang Dibaca` / `Selesai`), and 3 view-mode toggles (**Cover Grid**, **Detailed Card**, **Compact List**) on the right.
-4. **Single-Active TOC Invariant**:
+4. **Typography Restraint & Quiet Ivory Components**:
+   - Restrict `.font-mono-hr` strictly to CSS code `<textarea>` inputs (`custom_app_css`, `custom_book_css`, per-book CSS); use `tabular-nums` for numerical readouts (latencies, counters, timestamps, progress percentages).
+   - Cloud workspace (`CloudSyncWorkspace.tsx`) and modals (`BookMetadataModal.tsx`, `SendToKindleModal.tsx`) must strictly compose `.hr-card`, `.hr-card-inset`, `.hr-segment`, `.hr-input`, `.hr-btn`, `.hr-btn-primary`, and `--hr-*` semantic tokens.
+5. **Single-Active TOC Invariant**:
    - `TocTree` must highlight **at most one** active `TocNode.id` at any time. For single-spine EPUBs where multiple chapters share `section_index` with `#fragment` anchors, resolve the active node from the last navigated TOC anchor and live viewport heading/anchor position rather than comparing `node.section_index === activeSection` blindly.
 
 ### 7.2 State & Performance Conventions
@@ -252,7 +270,7 @@ Every new IPC command requires synchronized updates in **all three places**:
   - Always reference `var(--hr-bg)`, `var(--hr-surface)`, `var(--hr-elevated)`, `var(--hr-border)`, `var(--hr-text)`, `var(--hr-text-muted)`, `var(--hr-accent)`, `var(--hr-accent-fg)`, etc. Never hardcode hex colors inside components except for user-customizable highlight/ink/quote-card/paper palettes.
 - **Zustand Store (`apps/ui/src/store/useHareadStore.ts`)**:
   - Use granular field selectors in components (e.g., `const books = useHareadStore((s) => s.books);`) to avoid unnecessary re-renders during reading/scrolling.
-  - Keep non-UI business logic (parsing, hashing, encryption, SQL queries, stats aggregation, export serialization, `.hdz` packaging, full-book search) in Rust, not in Zustand actions.
+  - Keep non-UI business logic (parsing, hashing, encryption, SQL queries, stats aggregation, export serialization, `.hdz` packaging, delta sync, full-book search) in Rust, not in Zustand actions.
 - **TypeScript Strictness**:
   - `strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`. Avoid `any`; define explicit interfaces mirroring Rust Serde models in `haread-models`.
 - **Event Throttling & Persistence Safety**:
@@ -263,15 +281,15 @@ Every new IPC command requires synchronized updates in **all three places**:
 
 ## 8. Database, Manual Auth & Free-Tier Cloud Boundaries
 
-| Layer                     | Implementation                                                                                                 | Location                                                                              |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| **Local DB**              | Single SQLite file (`haread.db`, WAL mode, schema v2) + FTS5 (`books_fts`, `notes_fts`)                        | `crates/haread-storage/src/migrations.rs`                                             |
-| **Cloud DB**              | Standard PostgreSQL schema (`users`, `auth_sessions`, `auth_otps`, library, annotations, styles, rules, stats) | `database/migrations/001_initial_schema.sql`, `002_phase2_annotations_and_styles.sql` |
-| **Authentication**        | Manual Argon2id password hashing + HS256 JWT + 6-digit email OTP                                               | `crates/haread-server/src/pkg/security/` & `src/modules/auth/`                        |
-| **Email**                 | Gmail SMTP via `lettre` (`MailerPort` + `ConsoleMailer` dev adapter)                                           | `crates/haread-server/src/pkg/mailer/` & `src/modules/mail/`                          |
-| **Cache & Rate Limit**    | Two-tier `HybridCache` (`moka` L1 + Upstash Redis REST L2)                                                     | `crates/haread-server/src/pkg/cache/`                                                 |
-| **Cover / Media Storage** | Cloudinary (SHA-256 deterministic signed uploads & constant-time verify)                                       | `crates/haread-server/src/pkg/storage/cloudinary.rs` & `src/modules/media/`           |
-| **Book Binary Storage**   | Local Vault (default) + Cloudflare R2 (presigned S3-compatible, 10GB free, 0 egress) / WebDAV                  | `crates/haread-sync/src/lib.rs`                                                       |
+| Layer                     | Implementation                                                                                                                   | Location                                                                                                            |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **Local DB**              | Single SQLite file (`haread.db`, WAL mode, schema v3) + FTS5 (`books_fts`, `notes_fts`) + `sync_state`                           | `crates/haread-storage/src/migrations.rs`                                                                           |
+| **Cloud DB**              | Standard PostgreSQL schema (`users`, `auth_sessions`, `auth_otps`, `user_devices`, library, annotations, styles, rules, stats)   | `database/migrations/001_initial_schema.sql`, `002_phase2_annotations_and_styles.sql`, `003_phase3_sync_parity.sql` |
+| **Authentication**        | Manual Argon2id password hashing + HS256 JWT + 6-digit email OTP + singleflight refresh                                          | `crates/haread-server/src/pkg/security/` & `src/modules/auth/`                                                      |
+| **Email & Kindle**        | Gmail SMTP via `lettre` (`MailerPort` + `ConsoleMailer` dev adapter) in Gateway + Personal SMTP in `haread-services` (50 MB cap) | `crates/haread-server/src/modules/mail/` & `crates/haread-services/src/lib.rs`                                      |
+| **Cache & Rate Limit**    | Two-tier `HybridCache` (`moka` L1 + Upstash Redis REST L2)                                                                       | `crates/haread-server/src/pkg/cache/`                                                                               |
+| **Cover / Media Storage** | Cloudinary (SHA-256 deterministic signed uploads & constant-time verify)                                                         | `crates/haread-server/src/pkg/storage/cloudinary.rs` & `src/modules/media/`                                         |
+| **Book Binary & Delta**   | Local Vault (default) + Dual-Mode Sync: Gateway + Cloudflare R2 (SigV4 presigned), BYO WebDAV, BYO S3/R2, Local Folder Mirror    | `crates/haread-sync/src/lib.rs` & `crates/haread-server/src/modules/{storage,sync}/`                                |
 
 ### Sync Schema Invariant
 
@@ -281,13 +299,14 @@ Every synced entity table (SQLite and PostgreSQL) must carry:
 - `updated_at` (RFC 3339 / `TIMESTAMPTZ` UTC)
 - `deleted_at` (nullable tombstone for soft-delete delta propagation)
 
-When altering any synced column in `crates/haread-storage/src/migrations.rs`, update `database/migrations/` and `crates/haread-models` in the same change.
+When altering any synced column in `crates/haread-storage/src/migrations.rs`, update `database/migrations/`, `crates/haread-models`, `crates/haread-server/src/domain/sync.rs`, and `crates/haread-storage/src/sync_repo.rs` in the same change.
 
 ---
 
 ## 9. Logging, Privacy & Security Hygiene
 
-- Never log passwords, JWTs, refresh tokens, SMTP app passwords, API keys, or full user filesystem paths at `info` level.
+- Never log passwords, JWTs, refresh tokens, SMTP app passwords, API keys, WebDAV/S3 credentials, or full user filesystem paths at `info` level.
 - Sanitize all HTML & CSS extracted from untrusted EPUB/HTML/MHTML/CHM/FB2 books and Markdown/HTML notes before rendering inside reader views (`ammonia` + `.hr-book-scope` CSS scoping, strip `<script>`/`@import`/`expression(`).
 - Validate every ZIP archive entry (`.hdz`, full vault backups, snapshots) against path traversal (`..`, leading `/`/`\`) and magic headers (`SQLite format 3\0`) before mutating local state.
+- Reject external metadata cover URLs unless `https://` and non-private-network; cap cover downloads (5 MB) and validate magic image bytes before writing into `LocalVault`.
 - Verify SHA-256 checksums (`script_sha256`) before executing any user-installed plugin inside an isolated sandbox.

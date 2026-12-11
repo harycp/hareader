@@ -1,4 +1,4 @@
-//! Manual authentication & Cloudinary direct-upload wire DTOs shared across clients.
+//! Manual authentication & Cloudinary/R2 direct-upload wire DTOs shared across clients.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,38 @@ pub struct VerifyOtpPayload {
     pub platform: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshTokenPayload {
+    pub refresh_token: String,
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogoutPayload {
+    pub refresh_token: Option<String>,
+    pub device_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetPasswordPayload {
+    pub email: String,
+    pub code: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthSessionStatus {
+    pub authenticated: bool,
+    pub needs_reauth: bool,
+    pub user: Option<AuthUser>,
+    pub device_id: String,
+    pub gateway_url: String,
+}
+
 /// Signed parameters issued by `haread-server` so the client can upload cover images
 /// directly to Cloudinary without exposing the Cloudinary API secret.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,4 +109,22 @@ pub struct CloudinaryUploadSignature {
     pub upload_url: String,
     pub allowed_formats: String,
     pub max_bytes: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct R2PresignRequest {
+    pub book_id: String,
+    pub object_key: Option<String>,
+    pub content_type: Option<String>,
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct R2PresignResponse {
+    pub url: String,
+    pub object_key: String,
+    pub method: String,
+    pub expires_in_seconds: u64,
 }

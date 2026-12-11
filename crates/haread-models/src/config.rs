@@ -211,6 +211,8 @@ pub struct BookStyleOverride {
     #[serde(default)]
     pub custom_css: String,
     pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 /// Global or per-book anti-drift text transformation rule (`replace` | `delete` | `highlight`).
@@ -263,6 +265,9 @@ pub struct UserSettings {
     /// URL template for external web search (uses `{query}` placeholder).
     #[serde(default = "default_web_search_url")]
     pub web_search_url: String,
+    /// Remembered default `@kindle.com` recipient address (synced safely as non-secret).
+    #[serde(default)]
+    pub kindle_email: String,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -285,6 +290,7 @@ impl Default for UserSettings {
                 "Riset".to_string(),
             ],
             web_search_url: default_web_search_url(),
+            kindle_email: String::new(),
             updated_at: Utc::now(),
         }
     }

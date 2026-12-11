@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-use crate::{StorageEngine, parse_dt};
+use crate::{StorageEngine, migrations::deterministic_ink_uuid, parse_dt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HdzConflictPolicy {
@@ -510,13 +510,16 @@ impl StorageEngine {
                 report.imported_notes += 1;
             }
 
-            // PDF ink pages
+            // PDF ink pages (deterministic UUIDv5 + soft-delete tombstones)
             for mut ink in ink_pages {
                 ink.book_id = target_book_id.clone();
-                let ink_id = format!("ink:{}:{}", ink.book_id, ink.page_index);
+                let ink_id = deterministic_ink_uuid(&ink.book_id, ink.page_index);
                 if ink.items.is_empty() {
-                    tx.execute("DELETE FROM notes WHERE id = ?1", params![ink_id])
-                        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+                    tx.execute(
+                        "UPDATE notes SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
+                        params![now_iso, ink_id],
+                    )
+                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
                 } else {
                     let payload = serde_json::to_string(&ink)?;
                     let ch_idx = i32::try_from(ink.page_index).unwrap_or(0);
@@ -635,11 +638,11 @@ impl StorageEngine {
                 report.imported_vocab += 1;
             }
 
-            // Reading progress (insert only if none exists yet for this book)
+            // Reading progress (insert or resurrect if soft-deleted when no active progress exists)
             if let Some(mut prog) = progress {
                 let has_prog: Option<String> = tx
                     .query_row(
-                        "SELECT book_id FROM reading_progress WHERE book_id = ?1",
+                        "SELECT book_id FROM reading_progress WHERE book_id = ?1 AND deleted_at IS NULL",
                         params![&target_book_id],
                         |r| r.get(0),
                     )
@@ -651,8 +654,20 @@ impl StorageEngine {
                         r#"
                         INSERT INTO reading_progress (
                             book_id, user_id, cfi, xpath, chapter_index, chapter_href,
-                            chapter_title, percentage, page, snippet_text, device_id, updated_at
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                            chapter_title, percentage, page, snippet_text, device_id, updated_at, deleted_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL)
+                        ON CONFLICT(book_id) DO UPDATE SET
+                            cfi = excluded.cfi,
+                            xpath = excluded.xpath,
+                            chapter_index = excluded.chapter_index,
+                            chapter_href = excluded.chapter_href,
+                            chapter_title = excluded.chapter_title,
+                            percentage = excluded.percentage,
+                            page = excluded.page,
+                            snippet_text = excluded.snippet_text,
+                            device_id = excluded.device_id,
+                            updated_at = excluded.updated_at,
+                            deleted_at = NULL
                         "#,
                         params![
                             prog.book_id,
@@ -684,12 +699,13 @@ impl StorageEngine {
                 let sid = Uuid::new_v4().to_string();
                 tx.execute(
                     r#"
-                    INSERT INTO reading_sessions (id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at)
-                    VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
+                    INSERT INTO reading_sessions (id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at, deleted_at)
+                    VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, NULL)
                     ON CONFLICT(book_id, date_ymd) DO UPDATE SET
                         duration_seconds = MAX(reading_sessions.duration_seconds, excluded.duration_seconds),
                         device_id = COALESCE(excluded.device_id, reading_sessions.device_id),
-                        updated_at = excluded.updated_at
+                        updated_at = excluded.updated_at,
+                        deleted_at = NULL
                     "#,
                     params![
                         sid,
@@ -708,13 +724,14 @@ impl StorageEngine {
                 let style_json = serde_json::to_string(&style.style_patch)?;
                 tx.execute(
                     r#"
-                    INSERT INTO book_style_overrides (book_id, enabled, style_json, custom_css, updated_at)
-                    VALUES (?1, ?2, ?3, ?4, ?5)
+                    INSERT INTO book_style_overrides (book_id, enabled, style_json, custom_css, updated_at, deleted_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5, NULL)
                     ON CONFLICT(book_id) DO UPDATE SET
                         enabled = excluded.enabled,
                         style_json = excluded.style_json,
                         custom_css = excluded.custom_css,
-                        updated_at = excluded.updated_at
+                        updated_at = excluded.updated_at,
+                        deleted_at = NULL
                     "#,
                     params![
                         &target_book_id,
@@ -888,6 +905,7 @@ mod tests {
                 style_patch: serde_json::json!({ "font_size_px": 22 }),
                 custom_css: "p { letter-spacing: 0.02em; }".to_string(),
                 updated_at: Utc::now(),
+                deleted_at: None,
             })
             .unwrap();
 

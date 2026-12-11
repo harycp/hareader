@@ -7,7 +7,7 @@ use secrecy::SecretString;
 
 use crate::pkg::constants::{
     DEFAULT_BIND_ADDR, DEFAULT_CLOUDINARY_FOLDER, DEFAULT_JWT_ACCESS_TTL_SECS,
-    DEFAULT_JWT_REFRESH_TTL_SECS, DEFAULT_SMTP_HOST, DEFAULT_SMTP_PORT,
+    DEFAULT_JWT_REFRESH_TTL_SECS, DEFAULT_R2_BUCKET, DEFAULT_SMTP_HOST, DEFAULT_SMTP_PORT,
 };
 
 #[derive(Debug, Clone)]
@@ -19,6 +19,7 @@ pub struct AppConfig {
     pub redis: UpstashConfig,
     pub smtp: SmtpConfig,
     pub cloudinary: CloudinaryConfig,
+    pub r2: R2Config,
 }
 
 #[derive(Debug, Clone)]
@@ -51,9 +52,26 @@ pub struct CloudinaryConfig {
     pub upload_folder: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct R2Config {
+    pub account_id: Option<String>,
+    pub access_key_id: Option<String>,
+    pub secret_access_key: Option<SecretString>,
+    pub bucket: String,
+    pub endpoint: Option<String>,
+}
+
 impl AppConfig {
     #[must_use]
     pub fn from_env() -> Self {
+        let account_id = env_non_empty("R2_ACCOUNT_ID");
+        let explicit_endpoint = env_non_empty("R2_ENDPOINT");
+        let endpoint = explicit_endpoint.or_else(|| {
+            account_id
+                .as_ref()
+                .map(|id| format!("https://{id}.r2.cloudflarestorage.com"))
+        });
+
         Self {
             bind_addr: env_non_empty("SERVER_BIND_ADDR")
                 .unwrap_or_else(|| DEFAULT_BIND_ADDR.to_string()),
@@ -89,6 +107,13 @@ impl AppConfig {
                 api_secret: env_secret("CLOUDINARY_API_SECRET"),
                 upload_folder: env_non_empty("CLOUDINARY_UPLOAD_FOLDER")
                     .unwrap_or_else(|| DEFAULT_CLOUDINARY_FOLDER.to_string()),
+            },
+            r2: R2Config {
+                account_id,
+                access_key_id: env_non_empty("R2_ACCESS_KEY_ID"),
+                secret_access_key: env_secret("R2_SECRET_ACCESS_KEY"),
+                bucket: env_non_empty("R2_BUCKET").unwrap_or_else(|| DEFAULT_R2_BUCKET.to_string()),
+                endpoint,
             },
         }
     }

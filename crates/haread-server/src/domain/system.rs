@@ -17,8 +17,10 @@ pub struct HealthStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ReadinessStatus {
     pub database_configured: bool,
+    pub database_connected: bool,
     pub cache_l1_ready: bool,
     pub cache_l2_configured: bool,
     pub cloudinary_configured: bool,
+    pub r2_configured: bool,
     pub smtp_configured: bool,
 }

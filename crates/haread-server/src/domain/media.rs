@@ -30,6 +30,14 @@ pub struct SignCoverUploadInput {
     pub book_id: Uuid,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitCoverInput {
+    pub book_id: Uuid,
+    pub cover_url: String,
+    pub cover_public_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadSignatureResponse {

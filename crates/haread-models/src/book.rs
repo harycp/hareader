@@ -266,6 +266,16 @@ pub struct Shelf {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShelfBookLink {
+    pub shelf_id: String,
+    pub book_id: String,
+    pub book_order: i32,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Collection {
     pub id: String,
     pub user_id: Option<String>,
@@ -273,5 +283,15 @@ pub struct Collection {
     pub sort_order: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CollectionBookLink {
+    pub collection_id: String,
+    pub book_id: String,
+    pub sort_order: i32,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default)]
     pub deleted_at: Option<DateTime<Utc>>,
 }

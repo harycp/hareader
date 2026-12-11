@@ -1,5 +1,6 @@
 use haread_models::{HareadError, HareadResult};
 use rusqlite::Connection;
+use uuid::Uuid;
 
 const INITIAL_SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
@@ -63,6 +64,7 @@ CREATE TABLE IF NOT EXISTS shelf_books (
     book_id TEXT NOT NULL,
     book_order INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
+    deleted_at TEXT,
     PRIMARY KEY (shelf_id, book_id),
     FOREIGN KEY (shelf_id) REFERENCES shelves(id) ON DELETE CASCADE,
     FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
@@ -83,6 +85,7 @@ CREATE TABLE IF NOT EXISTS collection_books (
     book_id TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
+    deleted_at TEXT,
     PRIMARY KEY (collection_id, book_id),
     FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE,
     FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
@@ -101,6 +104,7 @@ CREATE TABLE IF NOT EXISTS reading_progress (
     snippet_text TEXT,
     device_id TEXT,
     updated_at TEXT NOT NULL,
+    deleted_at TEXT,
     FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
 );
 
@@ -167,6 +171,7 @@ CREATE TABLE IF NOT EXISTS reading_sessions (
     duration_seconds INTEGER NOT NULL DEFAULT 0,
     device_id TEXT,
     updated_at TEXT NOT NULL,
+    deleted_at TEXT,
     FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
 );
 
@@ -226,6 +231,7 @@ CREATE TABLE IF NOT EXISTS book_style_overrides (
     style_json TEXT NOT NULL DEFAULT '{}',
     custom_css TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
+    deleted_at TEXT,
     FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
 );
 
@@ -264,6 +270,26 @@ CREATE INDEX IF NOT EXISTS idx_notes_content_format ON notes(content_format);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_reading_sessions_book_date
     ON reading_sessions(book_id, date_ymd);
 "#;
+
+const MIGRATION_V3_INDEXES_SQL: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_shelves_updated_at ON shelves(updated_at);
+CREATE INDEX IF NOT EXISTS idx_shelf_books_updated_at ON shelf_books(updated_at);
+CREATE INDEX IF NOT EXISTS idx_collections_updated_at ON collections(updated_at);
+CREATE INDEX IF NOT EXISTS idx_collection_books_updated_at ON collection_books(updated_at);
+CREATE INDEX IF NOT EXISTS idx_reading_progress_updated_at ON reading_progress(updated_at);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_updated_at ON bookmarks(updated_at);
+CREATE INDEX IF NOT EXISTS idx_vocab_words_updated_at ON vocab_words(updated_at);
+CREATE INDEX IF NOT EXISTS idx_reading_sessions_updated_at ON reading_sessions(updated_at);
+CREATE INDEX IF NOT EXISTS idx_book_style_overrides_updated_at ON book_style_overrides(updated_at);
+CREATE INDEX IF NOT EXISTS idx_text_rules_updated_at ON text_rules(updated_at);
+CREATE INDEX IF NOT EXISTS idx_plugins_updated_at ON plugins(updated_at);
+"#;
+
+#[must_use]
+pub fn deterministic_ink_uuid(book_id: &str, page_index: u32) -> String {
+    let key = format!("haread:ink:{book_id}:{page_index}");
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, key.as_bytes()).to_string()
+}
 
 pub fn run_migrations(conn: &Connection) -> HareadResult<()> {
     conn.execute_batch(INITIAL_SCHEMA_SQL)
@@ -307,6 +333,65 @@ pub fn run_migrations(conn: &Connection) -> HareadResult<()> {
         .map_err(|e| HareadError::StorageError(e.to_string()))?;
     }
 
+    if !is_migration_applied(conn, 3)? {
+        ensure_column_exists(conn, "shelf_books", "deleted_at", "TEXT")?;
+        ensure_column_exists(conn, "collection_books", "deleted_at", "TEXT")?;
+        ensure_column_exists(conn, "reading_progress", "deleted_at", "TEXT")?;
+        ensure_column_exists(conn, "reading_sessions", "deleted_at", "TEXT")?;
+        ensure_column_exists(conn, "book_style_overrides", "deleted_at", "TEXT")?;
+
+        conn.execute_batch(MIGRATION_V3_INDEXES_SQL)
+            .map_err(|e| HareadError::StorageError(format!("Migration v3 indexes failed: {e}")))?;
+
+        // Convert legacy non-UUID `ink:<book_id>:<page_index>` IDs to deterministic UUIDv5
+        // for strict PostgreSQL UUID compatibility during delta sync.
+        migrate_legacy_ink_note_ids(conn)?;
+
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (3, datetime('now'))",
+            [],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    }
+
+    Ok(())
+}
+
+fn migrate_legacy_ink_note_ids(conn: &Connection) -> HareadResult<()> {
+    let mut legacy_rows: Vec<(String, String, i64)> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, book_id, chapter_index FROM notes WHERE id LIKE 'ink:%'")
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        for row in rows {
+            legacy_rows.push(row.map_err(|e| HareadError::StorageError(e.to_string()))?);
+        }
+    }
+
+    for (old_id, book_id, chapter_index) in legacy_rows {
+        let page_idx = u32::try_from(chapter_index.max(0)).unwrap_or(0);
+        let new_id = deterministic_ink_uuid(&book_id, page_idx);
+        let existing_target: i64 = conn
+            .query_row("SELECT COUNT(*) FROM notes WHERE id = ?1", [&new_id], |r| {
+                r.get(0)
+            })
+            .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        if existing_target > 0 {
+            conn.execute("DELETE FROM notes WHERE id = ?1", [&old_id])
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        } else {
+            conn.execute("UPDATE notes SET id = ?1 WHERE id = ?2", [&new_id, &old_id])
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        }
+        conn.execute(
+            "UPDATE notes_fts SET note_id = ?1 WHERE note_id = ?2",
+            [&new_id, &old_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    }
     Ok(())
 }
 

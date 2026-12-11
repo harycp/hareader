@@ -9,7 +9,10 @@ use crate::{
         get_health,
         get_readiness::{self, ReadinessSnapshot},
     },
-    pkg::{middleware::correlation_id::CorrelationId, response::ApiResponse},
+    pkg::{
+        middleware::correlation_id::CorrelationId, response::ApiResponse,
+        storage::ObjectStoragePort,
+    },
 };
 
 pub fn routes() -> Router<AppState> {
@@ -27,10 +30,13 @@ async fn readiness_handler(
     State(state): State<AppState>,
     correlation_id: CorrelationId,
 ) -> ApiResponse<ReadinessStatus> {
+    let database_connected = state.db.ping().await;
     let snapshot = ReadinessSnapshot {
-        database_configured: state.config.database_url.is_some(),
+        database_configured: state.db.is_configured(),
+        database_connected,
         cache_l2_configured: state.cache.is_l2_configured(),
         cloudinary_configured: state.cloudinary.is_configured(),
+        r2_configured: state.r2.is_configured(),
         smtp_configured: state.mailer.is_smtp_configured(),
     };
     let data = get_readiness::execute(snapshot);

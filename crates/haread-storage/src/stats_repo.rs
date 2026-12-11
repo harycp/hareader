@@ -40,12 +40,16 @@ impl StorageEngine {
 
         conn.execute(
             r#"
-            INSERT INTO reading_sessions (id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at)
-            VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
+            INSERT INTO reading_sessions (id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at, deleted_at)
+            VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, NULL)
             ON CONFLICT(book_id, date_ymd) DO UPDATE SET
-                duration_seconds = duration_seconds + excluded.duration_seconds,
+                duration_seconds = CASE
+                    WHEN reading_sessions.deleted_at IS NOT NULL THEN excluded.duration_seconds
+                    ELSE reading_sessions.duration_seconds + excluded.duration_seconds
+                END,
                 device_id = COALESCE(excluded.device_id, reading_sessions.device_id),
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                deleted_at = NULL
             "#,
             params![new_id, book_id, date_ymd, clamped, device_id, now],
         )
@@ -53,7 +57,7 @@ impl StorageEngine {
 
         let total_today: i64 = conn
             .query_row(
-                "SELECT duration_seconds FROM reading_sessions WHERE book_id = ?1 AND date_ymd = ?2",
+                "SELECT duration_seconds FROM reading_sessions WHERE book_id = ?1 AND date_ymd = ?2 AND deleted_at IS NULL",
                 params![book_id, date_ymd],
                 |r| r.get(0),
             )
@@ -80,12 +84,13 @@ impl StorageEngine {
         let new_id = Uuid::new_v4().to_string();
         conn.execute(
             r#"
-            INSERT INTO reading_sessions (id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at)
-            VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
+            INSERT INTO reading_sessions (id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at, deleted_at)
+            VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, NULL)
             ON CONFLICT(book_id, date_ymd) DO UPDATE SET
                 duration_seconds = MAX(reading_sessions.duration_seconds, excluded.duration_seconds),
                 device_id = COALESCE(excluded.device_id, reading_sessions.device_id),
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                deleted_at = NULL
             "#,
             params![new_id, book_id, date_ymd, clamped, device_id, now],
         )
@@ -93,7 +98,7 @@ impl StorageEngine {
         Ok(())
     }
 
-    /// Lists all reading sessions for a single book (used by `.hdz` export).
+    /// Lists all active reading sessions for a single book (used by `.hdz` export).
     pub fn list_reading_sessions_for_book(
         &self,
         book_id: &str,
@@ -101,13 +106,14 @@ impl StorageEngine {
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at \
-                 FROM reading_sessions WHERE book_id = ?1 ORDER BY date_ymd ASC",
+                "SELECT id, book_id, user_id, date_ymd, duration_seconds, device_id, updated_at, deleted_at \
+                 FROM reading_sessions WHERE book_id = ?1 AND deleted_at IS NULL ORDER BY date_ymd ASC",
             )
             .map_err(|e| HareadError::StorageError(e.to_string()))?;
         let rows = stmt
             .query_map(params![book_id], |row| {
                 let updated: String = row.get(6)?;
+                let deleted: Option<String> = row.get(7)?;
                 Ok(ReadingSession {
                     id: row.get(0)?,
                     book_id: row.get(1)?,
@@ -116,6 +122,7 @@ impl StorageEngine {
                     duration_seconds: row.get(4)?,
                     device_id: row.get(5)?,
                     updated_at: parse_dt(updated),
+                    deleted_at: deleted.map(parse_dt),
                 })
             })
             .map_err(|e| HareadError::StorageError(e.to_string()))?;
@@ -126,7 +133,7 @@ impl StorageEngine {
         Ok(out)
     }
 
-    /// Marks a book explicitly as `"finished"` (`100%`) or `"unread"` (deletes progress).
+    /// Marks a book explicitly as `"finished"` (`100%`) or `"unread"` (soft-deletes progress tombstone).
     pub fn mark_book_status(&self, book_id: &str, status: &str) -> HareadResult<()> {
         match status.trim().to_ascii_lowercase().as_str() {
             "finished" => {
@@ -144,16 +151,21 @@ impl StorageEngine {
                     snippet_text: None,
                     device_id: Some("desktop".to_string()),
                     updated_at: Utc::now(),
+                    deleted_at: None,
                 });
                 prog.percentage = 100.0;
+                prog.deleted_at = None;
                 prog.updated_at = Utc::now();
                 self.save_reading_progress(&prog)
             }
             "unread" => {
                 let conn = self.lock_conn()?;
+                let now = Utc::now().to_rfc3339();
                 conn.execute(
-                    "DELETE FROM reading_progress WHERE book_id = ?1",
-                    params![book_id],
+                    "UPDATE reading_progress \
+                     SET deleted_at = ?1, updated_at = ?1 \
+                     WHERE book_id = ?2",
+                    params![now, book_id],
                 )
                 .map_err(|e| HareadError::StorageError(e.to_string()))?;
                 Ok(())
@@ -202,7 +214,7 @@ impl StorageEngine {
             .query_row(
                 "SELECT COUNT(*) FROM reading_progress rp \
                  INNER JOIN books b ON b.id = rp.book_id \
-                 WHERE b.deleted_at IS NULL AND rp.percentage >= 99.5",
+                 WHERE b.deleted_at IS NULL AND rp.deleted_at IS NULL AND rp.percentage >= 99.5",
                 [],
                 |r| r.get::<_, i64>(0),
             )
@@ -213,7 +225,7 @@ impl StorageEngine {
             .query_row(
                 "SELECT COUNT(*) FROM reading_progress rp \
                  INNER JOIN books b ON b.id = rp.book_id \
-                 WHERE b.deleted_at IS NULL AND rp.percentage > 0.0 AND rp.percentage < 99.5",
+                 WHERE b.deleted_at IS NULL AND rp.deleted_at IS NULL AND rp.percentage > 0.0 AND rp.percentage < 99.5",
                 [],
                 |r| r.get::<_, i64>(0),
             )
@@ -262,7 +274,7 @@ impl StorageEngine {
                     "SELECT rs.date_ymd, b.title, SUM(rs.duration_seconds) AS dur \
                      FROM reading_sessions rs \
                      INNER JOIN books b ON b.id = rs.book_id \
-                     WHERE b.deleted_at IS NULL AND rs.book_id = ?1 \
+                     WHERE b.deleted_at IS NULL AND rs.deleted_at IS NULL AND rs.book_id = ?1 \
                      GROUP BY rs.date_ymd, b.id \
                      ORDER BY rs.date_ymd ASC, dur DESC",
                 )
@@ -271,7 +283,7 @@ impl StorageEngine {
                     "SELECT rs.date_ymd, b.title, SUM(rs.duration_seconds) AS dur \
                      FROM reading_sessions rs \
                      INNER JOIN books b ON b.id = rs.book_id \
-                     WHERE b.deleted_at IS NULL \
+                     WHERE b.deleted_at IS NULL AND rs.deleted_at IS NULL \
                      GROUP BY rs.date_ymd, b.id \
                      ORDER BY rs.date_ymd ASC, dur DESC",
                 )
@@ -393,8 +405,8 @@ impl StorageEngine {
                             COALESCE(rp.percentage, 0.0), SUM(rs.duration_seconds) AS total_s \
                      FROM reading_sessions rs \
                      INNER JOIN books b ON b.id = rs.book_id \
-                     LEFT JOIN reading_progress rp ON rp.book_id = b.id \
-                     WHERE b.deleted_at IS NULL \
+                     LEFT JOIN reading_progress rp ON rp.book_id = b.id AND rp.deleted_at IS NULL \
+                     WHERE b.deleted_at IS NULL AND rs.deleted_at IS NULL \
                      GROUP BY b.id \
                      ORDER BY total_s DESC \
                      LIMIT 10",

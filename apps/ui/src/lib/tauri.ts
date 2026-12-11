@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type AppTheme = "obsidian_dark" | "paper_light" | "warm_sepia";
 export type ReaderViewMode = "single" | "double" | "scroll";
@@ -28,9 +29,12 @@ export interface Book {
   file_size: number;
   page_count: number;
   local_path?: string | null;
+  remote_object_key?: string | null;
   cover_hash?: string | null;
   cover_url?: string | null;
   cover_public_id?: string | null;
+  published_at?: string | null;
+  subject?: string | null;
   language?: string | null;
   isbn?: string | null;
   layout: "reflowable" | "fixed";
@@ -319,6 +323,7 @@ export interface UserSettings {
   custom_book_css: string;
   note_tags: string[];
   web_search_url: string;
+  kindle_email: string;
   updated_at: string;
 }
 
@@ -401,6 +406,176 @@ export interface AiProviderPreset {
   free_tier_note: string;
 }
 
+// =============================================================================
+// Phase 3 Types: Gateway Auth, Multi-Cloud Sync, Metadata & Send-to-Kindle
+// =============================================================================
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  emailVerifiedAt?: string | null;
+  createdAt: string;
+}
+
+export interface AuthSessionStatus {
+  authenticated: boolean;
+  needsReauth: boolean;
+  user?: AuthUser | null;
+  deviceId: string;
+  gatewayUrl: string;
+}
+
+export type ConflictStrategy = "lastwritewins" | "preferlocal" | "prefercloud";
+export type SyncProviderKind =
+  "none" | "haread_cloud" | "web_dav" | "s3_r2" | "local_folder";
+
+export interface SyncConfig {
+  provider: SyncProviderKind;
+  gateway_url: string;
+  conflict_strategy: ConflictStrategy;
+  auto_sync_on_startup: boolean;
+  auto_sync_on_book_close: boolean;
+  auto_sync_interval_minutes: number;
+  auto_upload_books: boolean;
+  auto_download_books: boolean;
+  auto_upload_covers: boolean;
+  webdav_url: string;
+  webdav_username: string;
+  webdav_root_path: string;
+  s3_endpoint: string;
+  s3_region: string;
+  s3_bucket: string;
+  s3_access_key_id: string;
+  s3_prefix: string;
+  s3_force_path_style: boolean;
+  local_folder_path: string;
+  smtp_email: string;
+  needs_reauth: boolean;
+  last_sync_at?: string | null;
+  last_sync_status: string;
+  last_error?: string | null;
+}
+
+export interface SyncConfigView {
+  config: SyncConfig;
+  device_id: string;
+  has_webdav_password: boolean;
+  has_s3_secret_key: boolean;
+  has_smtp_password: boolean;
+}
+
+export interface SyncReport {
+  pushed_records: number;
+  pulled_records: number;
+  conflicts_resolved: number;
+  uploaded_files: number;
+  downloaded_files: number;
+  synced_at?: string | null;
+  status_message: string;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  provider: SyncProviderKind;
+  latency_ms: number;
+  message: string;
+}
+
+export interface UserDevice {
+  id: string;
+  user_id: string;
+  device_name: string;
+  platform: string;
+  app_version: string;
+  last_seen_at: string;
+  is_current: boolean;
+}
+
+export interface MetadataSearchQuery {
+  isbn?: string | null;
+  title?: string | null;
+  author?: string | null;
+  limit?: number | null;
+}
+
+export interface MetadataCandidate {
+  source: string;
+  title: string;
+  author: string;
+  description?: string | null;
+  publisher?: string | null;
+  published_at?: string | null;
+  isbn?: string | null;
+  language?: string | null;
+  subject?: string | null;
+  cover_url?: string | null;
+}
+
+export interface BookDetailsPatch {
+  book_id: string;
+  title: string;
+  author: string;
+  description?: string | null;
+  publisher?: string | null;
+  published_at?: string | null;
+  isbn?: string | null;
+  language?: string | null;
+  subject?: string | null;
+  cover_url?: string | null;
+}
+
+export type SendToKindleMode = "gateway" | "personal_smtp";
+
+export interface SendToKindlePayload {
+  book_id: string;
+  recipient_email: string;
+  mode: SendToKindleMode;
+}
+
+export interface SendToKindleResult {
+  ok: boolean;
+  recipient_email: string;
+  message: string;
+}
+
+export interface SyncEventPayload {
+  provider: SyncProviderKind;
+  lastSyncAt?: string | null;
+  lastSyncStatus: string;
+  lastError?: string | null;
+  needsReauth: boolean;
+  report?: SyncReport | null;
+}
+
+export const DEFAULT_SYNC_CONFIG: SyncConfig = {
+  provider: "none",
+  gateway_url: "http://127.0.0.1:8787",
+  conflict_strategy: "lastwritewins",
+  auto_sync_on_startup: true,
+  auto_sync_on_book_close: true,
+  auto_sync_interval_minutes: 0,
+  auto_upload_books: true,
+  auto_download_books: false,
+  auto_upload_covers: true,
+  webdav_url: "",
+  webdav_username: "",
+  webdav_root_path: "/haread-sync",
+  s3_endpoint: "",
+  s3_region: "auto",
+  s3_bucket: "",
+  s3_access_key_id: "",
+  s3_prefix: "haread-sync",
+  s3_force_path_style: true,
+  local_folder_path: "",
+  smtp_email: "",
+  needs_reauth: false,
+  last_sync_at: null,
+  last_sync_status: "",
+  last_error: null,
+};
+
 export const DEFAULT_TEXT_COLOR: TextColorConfig = {
   enabled: false,
   quoted: true,
@@ -457,6 +632,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   custom_book_css: "",
   note_tags: ["Penting", "Kutipan", "Ide", "Riset"],
   web_search_url: "https://www.google.com/search?q={query}",
+  kindle_email: "",
   updated_at: new Date().toISOString(),
 };
 
@@ -963,7 +1139,225 @@ export async function pickAndRestoreFullBackup(): Promise<boolean> {
 }
 
 export async function readBookRawBytes(bookId: string): Promise<Uint8Array> {
-  const data = await invoke<ArrayBuffer | number[]>("read_book_raw_bytes", { bookId });
+  const data = await invoke<ArrayBuffer | number[]>("read_book_raw_bytes", {
+    bookId,
+  });
   return new Uint8Array(data);
 }
 
+// =============================================================================
+// Phase 3 IPC Wrappers: Auth/OTP, Devices, Multi-Cloud Sync, Metadata & Kindle
+// =============================================================================
+
+export async function getAuthStatus(): Promise<AuthSessionStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      authenticated: false,
+      needsReauth: false,
+      user: null,
+      deviceId: "browser-preview",
+      gatewayUrl: DEFAULT_SYNC_CONFIG.gateway_url,
+    };
+  }
+  return invoke<AuthSessionStatus>("get_auth_status");
+}
+
+export async function authRegister(
+  email: string,
+  password: string,
+  displayName?: string | null,
+): Promise<AuthSessionStatus> {
+  return invoke<AuthSessionStatus>("auth_register", {
+    email,
+    password,
+    displayName: displayName?.trim() || null,
+  });
+}
+
+export async function authLogin(
+  email: string,
+  password: string,
+): Promise<AuthSessionStatus> {
+  return invoke<AuthSessionStatus>("auth_login", { email, password });
+}
+
+export async function authSendOtp(
+  email: string,
+  purpose: "verify_email" | "login_otp" | "reset_password",
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("auth_send_otp", { email, purpose });
+}
+
+export async function authVerifyOtp(
+  email: string,
+  purpose: "verify_email" | "login_otp" | "reset_password",
+  code: string,
+): Promise<AuthSessionStatus> {
+  return invoke<AuthSessionStatus>("auth_verify_otp", {
+    email,
+    purpose,
+    code,
+  });
+}
+
+export async function authResetPassword(
+  email: string,
+  code: string,
+  newPassword: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("auth_reset_password", { email, code, newPassword });
+}
+
+export async function authLogout(): Promise<AuthSessionStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      authenticated: false,
+      needsReauth: false,
+      user: null,
+      deviceId: "browser-preview",
+      gatewayUrl: DEFAULT_SYNC_CONFIG.gateway_url,
+    };
+  }
+  return invoke<AuthSessionStatus>("auth_logout");
+}
+
+export async function handleAuthCallback(
+  rawUrl: string,
+): Promise<AuthSessionStatus> {
+  return invoke<AuthSessionStatus>("handle_auth_callback", { rawUrl });
+}
+
+export async function listDevices(): Promise<UserDevice[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<UserDevice[]>("list_devices");
+}
+
+export async function revokeDevice(
+  targetDeviceId: string,
+): Promise<UserDevice[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<UserDevice[]>("revoke_device", { targetDeviceId });
+}
+
+export async function getSyncConfig(): Promise<SyncConfigView> {
+  if (!isTauriRuntime()) {
+    return {
+      config: DEFAULT_SYNC_CONFIG,
+      device_id: "browser-preview",
+      has_webdav_password: false,
+      has_s3_secret_key: false,
+      has_smtp_password: false,
+    };
+  }
+  return invoke<SyncConfigView>("get_sync_config");
+}
+
+export async function saveSyncConfig(
+  config: SyncConfig,
+  secrets?: {
+    webdavPassword?: string | null;
+    s3SecretKey?: string | null;
+    smtpAppPassword?: string | null;
+  },
+): Promise<SyncConfigView> {
+  if (!isTauriRuntime()) {
+    return {
+      config,
+      device_id: "browser-preview",
+      has_webdav_password: Boolean(secrets?.webdavPassword),
+      has_s3_secret_key: Boolean(secrets?.s3SecretKey),
+      has_smtp_password: Boolean(secrets?.smtpAppPassword),
+    };
+  }
+  return invoke<SyncConfigView>("save_sync_config", {
+    config,
+    webdavPassword: secrets?.webdavPassword ?? null,
+    s3SecretKey: secrets?.s3SecretKey ?? null,
+    smtpAppPassword: secrets?.smtpAppPassword ?? null,
+  });
+}
+
+export async function pickSyncFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("pick_sync_folder");
+}
+
+export async function testSyncConnection(): Promise<ConnectionTestResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      provider: "none",
+      latency_ms: 0,
+      message: "Mode pratinjau peramban tidak menjalankan uji koneksi native.",
+    };
+  }
+  return invoke<ConnectionTestResult>("test_sync_connection");
+}
+
+export async function syncNow(): Promise<SyncReport> {
+  if (!isTauriRuntime()) {
+    return {
+      pushed_records: 0,
+      pulled_records: 0,
+      conflicts_resolved: 0,
+      uploaded_files: 0,
+      downloaded_files: 0,
+      synced_at: null,
+      status_message: "Sinkronisasi tidak tersedia di pratinjau peramban.",
+    };
+  }
+  return invoke<SyncReport>("sync_now");
+}
+
+export async function resetSyncState(): Promise<SyncConfigView> {
+  return invoke<SyncConfigView>("reset_sync_state");
+}
+
+export async function updateBookDetails(
+  patch: BookDetailsPatch,
+): Promise<Book> {
+  return invoke<Book>("update_book_details", { patch });
+}
+
+export async function lookupBookMetadata(
+  query: MetadataSearchQuery,
+): Promise<MetadataCandidate[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<MetadataCandidate[]>("lookup_book_metadata", { query });
+}
+
+export async function applyBookMetadata(
+  patch: BookDetailsPatch,
+): Promise<Book> {
+  return invoke<Book>("apply_book_metadata", { patch });
+}
+
+export async function sendToKindle(
+  payload: SendToKindlePayload,
+  saveDefaultEmail = true,
+): Promise<SendToKindleResult> {
+  return invoke<SendToKindleResult>("send_to_kindle", {
+    payload,
+    saveDefaultEmail,
+  });
+}
+
+export async function onSyncUpdated(
+  handler: (payload: SyncEventPayload) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<SyncEventPayload>("haread://sync-updated", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onAuthUpdated(
+  handler: (payload: AuthSessionStatus) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<AuthSessionStatus>("haread://auth-updated", (event) => {
+    handler(event.payload);
+  });
+}

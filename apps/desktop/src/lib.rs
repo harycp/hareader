@@ -1,35 +1,47 @@
-//! Tauri v2 desktop host registering the `haread://` streaming protocol and Phase 1 / 1.5 / 2 IPC commands.
+//! Tauri v2 desktop host registering the `haread://` streaming protocol and Phase 1 / 1.5 / 2 / 3 IPC commands.
 
+mod keyring_vault;
 mod protocol;
 mod session;
+mod sync_manager;
 
 use std::{fs, path::PathBuf, sync::Arc};
 
 use base64::Engine as _;
 use chrono::Utc;
 use directories::ProjectDirs;
-use haread_formats::{BookSearchMatch, SectionPayload, render_note_content_safe};
+use haread_formats::{BookSearchMatch, SectionPayload, md5_bytes_hex, render_note_content_safe};
 use haread_models::{
-    Book, BookStyleOverride, Bookmark, CustomFont, HdzInspectReport, ImportReport, Note,
-    NoteContentFormat, NoteFilter, PdfInkPage, ReadingProgress, ReadingStatsSummary, Shelf,
-    SnapshotInfo, TextRule, UserSettings,
+    AuthSessionStatus, Book, BookStyleOverride, Bookmark, ConnectionTestResult, CustomFont,
+    HdzInspectReport, ImportReport, LoginPayload, LogoutPayload, MetadataCandidate,
+    MetadataSearchQuery, Note, NoteContentFormat, NoteFilter, PdfInkPage, ReadingProgress,
+    ReadingStatsSummary, RegisterPayload, ResetPasswordPayload, SendOtpPayload,
+    SendToKindlePayload, SendToKindleResult, Shelf, SnapshotInfo, SyncConfig, SyncConfigView,
+    SyncProviderKind, SyncReport, TextRule, UserDevice, UserSettings, VerifyOtpPayload,
 };
-use haread_services::{AiProviderPreset, default_free_ai_presets};
+use haread_services::{
+    AiProviderPreset, ApiGatewayConfig, HareadApiClient, MetadataLookupRequest,
+    default_free_ai_presets, download_verified_cover_bytes, search_metadata_direct,
+};
 use haread_storage::{HdzConflictPolicy, StorageEngine};
-use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::session::{
-    BookSessionPool, OpenedBookSession, default_protocol_origin, import_book_into_vault,
-    load_rewritten_section, open_book_session, resolve_book_vault_path,
-    save_book_cover_from_data_url, search_open_book,
+use crate::{
+    session::{
+        BookSessionPool, OpenedBookSession, default_protocol_origin, import_book_into_vault,
+        load_rewritten_section, open_book_session, resolve_book_vault_path,
+        save_book_cover_from_data_url, search_open_book,
+    },
+    sync_manager::SyncManager,
 };
 
 pub struct AppState {
     pub storage: Arc<StorageEngine>,
     pub pool: Arc<BookSessionPool>,
     pub vault_dir: PathBuf,
+    pub sync_manager: Arc<SyncManager>,
 }
 
 #[derive(Debug, Serialize)]
@@ -164,8 +176,9 @@ fn open_book(state: State<'_, AppState>, book_id: String) -> Result<OpenedBookSe
 }
 
 #[tauri::command]
-fn close_book(state: State<'_, AppState>, book_id: String) {
+fn close_book(app: AppHandle, state: State<'_, AppState>, book_id: String) {
     state.pool.remove(&book_id);
+    Arc::clone(&state.sync_manager).schedule_book_close_sync(app);
 }
 
 #[tauri::command]
@@ -929,6 +942,499 @@ async fn pick_and_restore_full_backup(
         .map_err(|e| e.to_string())
 }
 
+// =============================================================================
+// Phase 3 IPC Commands: Gateway Auth/OTP, Devices, Keyring Vault, Delta Sync,
+// BYO Cloud (WebDAV/S3/R2/LocalFolder), Metadata Enrichment & Send-to-Kindle
+// =============================================================================
+
+fn current_device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("haread Desktop ({})", std::env::consts::OS))
+}
+
+fn build_sync_config_view(storage: &StorageEngine) -> Result<SyncConfigView, String> {
+    let config = storage.get_sync_config().map_err(|e| e.to_string())?;
+    let device_id = storage
+        .get_or_create_device_id()
+        .map_err(|e| e.to_string())?;
+    Ok(SyncConfigView {
+        config,
+        device_id,
+        has_webdav_password: keyring_vault::has_webdav_password(),
+        has_s3_secret_key: keyring_vault::has_s3_secret_key(),
+        has_smtp_password: keyring_vault::has_smtp_app_password(),
+    })
+}
+
+fn build_gateway_client(storage: &StorageEngine) -> HareadApiClient {
+    let cfg = storage.get_sync_config().unwrap_or_default();
+    HareadApiClient::new(ApiGatewayConfig {
+        api_base_url: cfg.gateway_url,
+    })
+}
+
+fn clear_reauth_flag_on_login(storage: &StorageEngine) {
+    if let Ok(mut cfg) = storage.get_sync_config()
+        && cfg.needs_reauth
+    {
+        cfg.needs_reauth = false;
+        cfg.last_error = None;
+        let _ = storage.save_sync_config(&cfg);
+    }
+}
+
+#[tauri::command]
+fn get_auth_status(state: State<'_, AppState>) -> Result<AuthSessionStatus, String> {
+    state.sync_manager.current_auth_status()
+}
+
+#[tauri::command]
+async fn auth_register(
+    state: State<'_, AppState>,
+    email: String,
+    password: String,
+    display_name: Option<String>,
+) -> Result<AuthSessionStatus, String> {
+    let device_id = state
+        .storage
+        .get_or_create_device_id()
+        .map_err(|e| e.to_string())?;
+    let api = build_gateway_client(&state.storage);
+    let tokens = api
+        .register(&RegisterPayload {
+            email,
+            password,
+            display_name,
+            device_id,
+            device_name: current_device_name(),
+            platform: "desktop".to_string(),
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    keyring_vault::save_auth_tokens(&tokens).map_err(|e| e.to_string())?;
+    clear_reauth_flag_on_login(&state.storage);
+    state.sync_manager.current_auth_status()
+}
+
+#[tauri::command]
+async fn auth_login(
+    state: State<'_, AppState>,
+    email: String,
+    password: String,
+) -> Result<AuthSessionStatus, String> {
+    let device_id = state
+        .storage
+        .get_or_create_device_id()
+        .map_err(|e| e.to_string())?;
+    let api = build_gateway_client(&state.storage);
+    let tokens = api
+        .login(&LoginPayload {
+            email,
+            password,
+            device_id,
+            device_name: current_device_name(),
+            platform: "desktop".to_string(),
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    keyring_vault::save_auth_tokens(&tokens).map_err(|e| e.to_string())?;
+    clear_reauth_flag_on_login(&state.storage);
+    state.sync_manager.current_auth_status()
+}
+
+#[tauri::command]
+async fn auth_send_otp(
+    state: State<'_, AppState>,
+    email: String,
+    purpose: String,
+) -> Result<(), String> {
+    let api = build_gateway_client(&state.storage);
+    api.send_otp(&SendOtpPayload { email, purpose })
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn auth_verify_otp(
+    state: State<'_, AppState>,
+    email: String,
+    purpose: String,
+    code: String,
+) -> Result<AuthSessionStatus, String> {
+    let device_id = state
+        .storage
+        .get_or_create_device_id()
+        .map_err(|e| e.to_string())?;
+    let api = build_gateway_client(&state.storage);
+    let resp = api
+        .verify_otp(&VerifyOtpPayload {
+            email,
+            purpose,
+            code,
+            device_id: Some(device_id),
+            device_name: Some(current_device_name()),
+            platform: Some("desktop".to_string()),
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(tokens) = resp.tokens {
+        keyring_vault::save_auth_tokens(&tokens).map_err(|e| e.to_string())?;
+        clear_reauth_flag_on_login(&state.storage);
+    } else if let Some(mut sess) = keyring_vault::load_auth_session() {
+        sess.user.email_verified_at = Some(Utc::now());
+        let _ = keyring_vault::update_cached_user(&sess.user);
+    }
+    state.sync_manager.current_auth_status()
+}
+
+#[tauri::command]
+async fn auth_reset_password(
+    state: State<'_, AppState>,
+    email: String,
+    code: String,
+    new_password: String,
+) -> Result<(), String> {
+    let api = build_gateway_client(&state.storage);
+    api.reset_password(&ResetPasswordPayload {
+        email,
+        code,
+        new_password,
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn auth_logout(state: State<'_, AppState>) -> Result<AuthSessionStatus, String> {
+    let device_id = state.storage.get_or_create_device_id().ok();
+    let session = keyring_vault::load_auth_session();
+    if let Some(sess) = session {
+        let api = build_gateway_client(&state.storage);
+        let _ = api
+            .logout(
+                Some(&sess.access_token),
+                &LogoutPayload {
+                    refresh_token: Some(sess.refresh_token),
+                    device_id,
+                },
+            )
+            .await;
+    }
+    keyring_vault::clear_auth_tokens();
+    state.sync_manager.current_auth_status()
+}
+
+#[tauri::command]
+async fn handle_auth_callback(
+    state: State<'_, AppState>,
+    raw_url: String,
+) -> Result<AuthSessionStatus, String> {
+    state.sync_manager.handle_auth_callback_url(&raw_url).await
+}
+
+#[tauri::command]
+async fn list_devices(state: State<'_, AppState>) -> Result<Vec<UserDevice>, String> {
+    let cfg = state.storage.get_sync_config().unwrap_or_default();
+    let device_id = state
+        .storage
+        .get_or_create_device_id()
+        .map_err(|e| e.to_string())?;
+    let token = state
+        .sync_manager
+        .ensure_valid_gateway_token(&cfg.gateway_url)
+        .await
+        .map_err(|e| e.to_string())?;
+    let api = HareadApiClient::new(ApiGatewayConfig {
+        api_base_url: cfg.gateway_url,
+    });
+    api.list_devices(&token, &device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn revoke_device(
+    state: State<'_, AppState>,
+    target_device_id: String,
+) -> Result<Vec<UserDevice>, String> {
+    let cfg = state.storage.get_sync_config().unwrap_or_default();
+    let device_id = state
+        .storage
+        .get_or_create_device_id()
+        .map_err(|e| e.to_string())?;
+    let token = state
+        .sync_manager
+        .ensure_valid_gateway_token(&cfg.gateway_url)
+        .await
+        .map_err(|e| e.to_string())?;
+    let api = HareadApiClient::new(ApiGatewayConfig {
+        api_base_url: cfg.gateway_url,
+    });
+    api.revoke_device(&token, &target_device_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    api.list_devices(&token, &device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_sync_config(state: State<'_, AppState>) -> Result<SyncConfigView, String> {
+    build_sync_config_view(&state.storage)
+}
+
+#[tauri::command]
+fn save_sync_config(
+    state: State<'_, AppState>,
+    config: SyncConfig,
+    webdav_password: Option<String>,
+    s3_secret_key: Option<String>,
+    smtp_app_password: Option<String>,
+) -> Result<SyncConfigView, String> {
+    if let Some(pwd) = webdav_password {
+        keyring_vault::save_webdav_password(Some(&pwd)).map_err(|e| e.to_string())?;
+    }
+    if let Some(sk) = s3_secret_key {
+        keyring_vault::save_s3_secret_key(Some(&sk)).map_err(|e| e.to_string())?;
+    }
+    if let Some(smtp) = smtp_app_password {
+        keyring_vault::save_smtp_app_password(Some(&smtp)).map_err(|e| e.to_string())?;
+    }
+
+    let existing = state.storage.get_sync_config().unwrap_or_default();
+    let mut to_save = config;
+    // Preserve operational runtime status unless provider explicitly changed
+    if existing.provider == to_save.provider {
+        if to_save.last_sync_at.is_none() {
+            to_save.last_sync_at = existing.last_sync_at;
+        }
+        if to_save.last_sync_status.is_empty() {
+            to_save.last_sync_status = existing.last_sync_status;
+        }
+    } else {
+        to_save.needs_reauth = false;
+        to_save.last_error = None;
+    }
+
+    state
+        .storage
+        .save_sync_config(&to_save)
+        .map_err(|e| e.to_string())?;
+    build_sync_config_view(&state.storage)
+}
+
+#[tauri::command]
+async fn pick_sync_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Pilih Folder Sinkronisasi Lokal / Cloud Drive")
+        .blocking_pick_folder();
+    Ok(picked.and_then(|fp| fp.as_path().map(|p| p.to_string_lossy().to_string())))
+}
+
+#[tauri::command]
+async fn test_sync_connection(state: State<'_, AppState>) -> Result<ConnectionTestResult, String> {
+    let mut cfg = state.storage.get_sync_config().map_err(|e| e.to_string())?;
+    let device_id = state
+        .storage
+        .get_or_create_device_id()
+        .map_err(|e| e.to_string())?;
+    let mut secrets = keyring_vault::load_sync_secrets();
+    if cfg.provider == SyncProviderKind::HareadCloud {
+        let token = state
+            .sync_manager
+            .ensure_valid_gateway_token(&cfg.gateway_url)
+            .await
+            .map_err(|e| e.to_string())?;
+        secrets.access_token = Some(token);
+        cfg.needs_reauth = false;
+        let _ = state.storage.save_sync_config(&cfg);
+    }
+    haread_sync::test_sync_connection(&cfg, &secrets, &device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> Result<SyncReport, String> {
+    state.sync_manager.trigger_sync(Some(&app)).await
+}
+
+#[tauri::command]
+fn reset_sync_state(state: State<'_, AppState>) -> Result<SyncConfigView, String> {
+    state
+        .storage
+        .reset_sync_cursors()
+        .map_err(|e| e.to_string())?;
+    if let Ok(mut cfg) = state.storage.get_sync_config() {
+        cfg.last_sync_at = None;
+        cfg.last_sync_status = "Cursor sinkronisasi direset".to_string();
+        cfg.last_error = None;
+        let _ = state.storage.save_sync_config(&cfg);
+    }
+    build_sync_config_view(&state.storage)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BookDetailsPatch {
+    pub book_id: String,
+    pub title: String,
+    pub author: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub publisher: Option<String>,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub isbn: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+}
+
+fn clean_opt(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+#[tauri::command]
+fn update_book_details(
+    state: State<'_, AppState>,
+    patch: BookDetailsPatch,
+) -> Result<Book, String> {
+    let mut book = state
+        .storage
+        .get_book(&patch.book_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Buku tidak ditemukan".to_string())?;
+
+    let clean_title = patch.title.trim();
+    if clean_title.is_empty() {
+        return Err("Judul buku tidak boleh kosong".to_string());
+    }
+    let clean_author = patch.author.trim();
+
+    book.title = clean_title.to_string();
+    book.author = if clean_author.is_empty() {
+        "Penulis Tidak Diketahui".to_string()
+    } else {
+        clean_author.to_string()
+    };
+    book.description = clean_opt(patch.description);
+    book.publisher = clean_opt(patch.publisher);
+    book.published_at = clean_opt(patch.published_at);
+    book.isbn = clean_opt(patch.isbn);
+    book.language = clean_opt(patch.language);
+    book.subject = clean_opt(patch.subject);
+    if let Some(c) = clean_opt(patch.cover_url) {
+        book.cover_url = Some(c);
+    }
+    book.updated_at = Utc::now();
+
+    state
+        .storage
+        .upsert_book(&book)
+        .map_err(|e| e.to_string())?;
+    Ok(book)
+}
+
+#[tauri::command]
+async fn lookup_book_metadata(
+    state: State<'_, AppState>,
+    query: MetadataSearchQuery,
+) -> Result<Vec<MetadataCandidate>, String> {
+    let limit = usize::from(query.limit.unwrap_or(6)).clamp(1, 15);
+    let cfg = state.storage.get_sync_config().unwrap_or_default();
+
+    // Prefer Gateway cached lookup if user has a valid haread Cloud session; fall back cleanly to
+    // direct Rust OpenLibrary + Google Books lookup for offline/BYO accounts.
+    if keyring_vault::load_auth_session().is_some()
+        && let Ok(token) = state
+            .sync_manager
+            .ensure_valid_gateway_token(&cfg.gateway_url)
+            .await
+    {
+        let api = HareadApiClient::new(ApiGatewayConfig {
+            api_base_url: cfg.gateway_url,
+        });
+        if let Ok(resp) = api
+            .lookup_book_metadata(
+                &token,
+                &MetadataLookupRequest {
+                    isbn: query.isbn.clone(),
+                    title: query.title.clone(),
+                    author: query.author.clone(),
+                    limit: Some(limit as u8),
+                },
+            )
+            .await
+            && !resp.candidates.is_empty()
+        {
+            return Ok(resp.candidates.into_iter().map(Into::into).collect());
+        }
+    }
+
+    search_metadata_direct(
+        query.isbn.as_deref(),
+        query.title.as_deref(),
+        query.author.as_deref(),
+        limit,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn apply_book_metadata(
+    state: State<'_, AppState>,
+    patch: BookDetailsPatch,
+) -> Result<Book, String> {
+    let cover_url = clean_opt(patch.cover_url.clone());
+    let mut book = update_book_details(state.clone(), patch)?;
+
+    if let Some(ref url) = cover_url {
+        let (ext, bytes) = download_verified_cover_bytes(url)
+            .await
+            .map_err(|e| e.to_string())?;
+        state
+            .storage
+            .vault()
+            .save_cover_bytes(&book.id, &ext, &bytes)
+            .map_err(|e| e.to_string())?;
+        let hash = md5_bytes_hex(&bytes);
+        book.cover_hash = Some(hash);
+        book.cover_url = Some(url.clone());
+        book.updated_at = Utc::now();
+        state
+            .storage
+            .upsert_book(&book)
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(book)
+}
+
+#[tauri::command]
+async fn send_to_kindle(
+    state: State<'_, AppState>,
+    payload: SendToKindlePayload,
+    save_default_email: Option<bool>,
+) -> Result<SendToKindleResult, String> {
+    state
+        .sync_manager
+        .send_to_kindle(payload, save_default_email.unwrap_or(true))
+        .await
+}
+
 fn resolve_default_vault_dir() -> PathBuf {
     if let Some(proj_dirs) = ProjectDirs::from("app", "haread", "haread") {
         proj_dirs.data_local_dir().join("vault")
@@ -960,14 +1466,20 @@ pub fn run() {
     }
 
     let pool = Arc::new(BookSessionPool::new());
+    let sync_manager = Arc::new(SyncManager::new(Arc::clone(&storage)));
 
     let protocol_storage = Arc::clone(&storage);
     let protocol_pool = Arc::clone(&pool);
+    let setup_sync = Arc::clone(&sync_manager);
+    let periodic_sync = Arc::clone(&sync_manager);
+
+    let cli_callback_url = std::env::args().find(|arg| arg.starts_with("haread://auth/callback"));
 
     let app_state = AppState {
         storage,
         pool,
         vault_dir,
+        sync_manager,
     };
 
     tauri::Builder::default()
@@ -977,8 +1489,22 @@ pub fn run() {
         .register_uri_scheme_protocol("haread", move |_ctx, request| {
             protocol::handle_haread_protocol(&protocol_storage, &protocol_pool, &request)
         })
-        .setup(|app| {
+        .setup(move |app| {
             let _main = app.get_webview_window("main");
+            let handle = app.handle().clone();
+
+            if let Some(cb_url) = cli_callback_url.clone() {
+                let cb_mgr = Arc::clone(&setup_sync);
+                let cb_app = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(status) = cb_mgr.handle_auth_callback_url(&cb_url).await {
+                        let _ = cb_app.emit("haread://auth-updated", status);
+                    }
+                });
+            }
+
+            setup_sync.schedule_startup_sync(handle.clone());
+            periodic_sync.spawn_periodic_loop(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1048,6 +1574,27 @@ pub fn run() {
             delete_snapshot,
             export_full_backup,
             pick_and_restore_full_backup,
+            // Phase 3 IPC Commands
+            get_auth_status,
+            auth_register,
+            auth_login,
+            auth_send_otp,
+            auth_verify_otp,
+            auth_reset_password,
+            auth_logout,
+            handle_auth_callback,
+            list_devices,
+            revoke_device,
+            get_sync_config,
+            save_sync_config,
+            pick_sync_folder,
+            test_sync_connection,
+            sync_now,
+            reset_sync_state,
+            update_book_details,
+            lookup_book_metadata,
+            apply_book_metadata,
+            send_to_kindle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running haread desktop application");

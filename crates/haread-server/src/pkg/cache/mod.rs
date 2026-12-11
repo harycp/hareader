@@ -35,7 +35,7 @@ pub struct HybridCache {
 impl HybridCache {
     pub fn from_config(cfg: &UpstashConfig) -> AppResult<Self> {
         Ok(Self {
-            l1: MemoryL1Cache::new(10_000, 300),
+            l1: MemoryL1Cache::new(10_000, 600),
             l2: UpstashL2Cache::from_config(cfg)?,
         })
     }

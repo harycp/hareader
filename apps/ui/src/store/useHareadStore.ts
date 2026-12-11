@@ -3,6 +3,7 @@ import {
   type AiProviderPreset,
   type AppInfo,
   type AppTheme,
+  type AuthSessionStatus,
   type Book,
   type CustomFont,
   DEFAULT_USER_SETTINGS,
@@ -10,6 +11,9 @@ import {
   type ReaderTypography,
   type ReadingProgress,
   type Shelf,
+  type SyncConfigView,
+  type SyncEventPayload,
+  type SyncReport,
   type UserSettings,
   assignBookToShelf,
   closeBook,
@@ -18,7 +22,9 @@ import {
   deleteShelf,
   exportBookHdz,
   getAppInfo,
+  getAuthStatus,
   getSettings,
+  getSyncConfig,
   importBookPaths,
   listAllProgress,
   listBooks,
@@ -35,6 +41,7 @@ import {
   saveReadingProgress,
   saveSettings,
   searchBooks,
+  syncNow,
   toggleBookFavorite,
   toggleBookPinned,
 } from "../lib/tauri";
@@ -117,6 +124,14 @@ interface HareadState {
   importing: boolean;
   statusMessage: string | null;
 
+  // Phase 3 Cloud, Sync & Modal state
+  authStatus: AuthSessionStatus | null;
+  syncConfigView: SyncConfigView | null;
+  syncing: boolean;
+  lastSyncReport: SyncReport | null;
+  metadataModalBook: Book | null;
+  kindleModalBook: Book | null;
+
   setTheme: (theme: AppTheme) => void;
   cycleTheme: () => void;
   updateTypography: (patch: Partial<ReaderTypography>) => void;
@@ -134,6 +149,15 @@ interface HareadState {
   setSearchQuery: (q: string) => Promise<void>;
   setActiveTab: (tabId: string) => void;
   setStatusMessage: (msg: string | null) => void;
+
+  setAuthStatus: (status: AuthSessionStatus | null) => void;
+  setSyncConfigView: (view: SyncConfigView | null) => void;
+  refreshCloudState: () => Promise<void>;
+  runSyncNow: () => Promise<SyncReport | null>;
+  handleSyncEvent: (payload: SyncEventPayload) => Promise<void>;
+  setMetadataModalBook: (book: Book | null) => void;
+  setKindleModalBook: (book: Book | null) => void;
+  applyUpdatedBook: (book: Book) => void;
 
   bootstrap: () => Promise<void>;
   refreshLibrary: () => Promise<void>;
@@ -214,7 +238,87 @@ export const useHareadStore = create<HareadState>((set, get) => ({
   importing: false,
   statusMessage: null,
 
+  authStatus: null,
+  syncConfigView: null,
+  syncing: false,
+  lastSyncReport: null,
+  metadataModalBook: null,
+  kindleModalBook: null,
+
   setStatusMessage: (statusMessage) => set({ statusMessage }),
+  setAuthStatus: (authStatus) => set({ authStatus }),
+  setSyncConfigView: (syncConfigView) => set({ syncConfigView }),
+  setMetadataModalBook: (metadataModalBook) => set({ metadataModalBook }),
+  setKindleModalBook: (kindleModalBook) => set({ kindleModalBook }),
+
+  refreshCloudState: async () => {
+    try {
+      const [authStatus, syncConfigView] = await Promise.all([
+        getAuthStatus(),
+        getSyncConfig(),
+      ]);
+      set({ authStatus, syncConfigView });
+    } catch {
+      /* offline or unavailable */
+    }
+  },
+
+  runSyncNow: async () => {
+    if (get().syncing) return null;
+    set({ syncing: true });
+    try {
+      const report = await syncNow();
+      set({ lastSyncReport: report, statusMessage: report.status_message });
+      await Promise.all([get().refreshCloudState(), get().refreshLibrary()]);
+      return report;
+    } catch (err) {
+      set({ statusMessage: `Sinkronisasi gagal: ${String(err)}` });
+      await get().refreshCloudState();
+      return null;
+    } finally {
+      set({ syncing: false });
+    }
+  },
+
+  handleSyncEvent: async (payload) => {
+    if (payload.report) {
+      set({ lastSyncReport: payload.report });
+    }
+    await get().refreshCloudState();
+    if (
+      payload.report &&
+      (payload.report.pulled_records > 0 || payload.report.downloaded_files > 0)
+    ) {
+      await get().refreshLibrary();
+    }
+  },
+
+  applyUpdatedBook: (updated) => {
+    set((s) => ({
+      books: s.books.map((b) => (b.id === updated.id ? updated : b)),
+      shelfBooks: s.shelfBooks.map((b) => (b.id === updated.id ? updated : b)),
+      openTabs: s.openTabs.map((t) =>
+        t.bookId === updated.id
+          ? {
+              ...t,
+              session: {
+                ...t.session,
+                book: updated,
+                metadata: {
+                  ...t.session.metadata,
+                  title: updated.title,
+                  author: updated.author,
+                  description: updated.description,
+                  publisher: updated.publisher,
+                  language: updated.language,
+                  isbn: updated.isbn,
+                },
+              },
+            }
+          : t,
+      ),
+    }));
+  },
 
   setTheme: (theme) => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -336,6 +440,8 @@ export const useHareadStore = create<HareadState>((set, get) => ({
         loadedSettings,
         aiPresets,
         customFonts,
+        authStatus,
+        syncConfigView,
       ] = await Promise.all([
         getAppInfo(),
         listBooks(false),
@@ -345,6 +451,8 @@ export const useHareadStore = create<HareadState>((set, get) => ({
         getSettings(),
         listFreeAiPresets(),
         listCustomFonts(),
+        getAuthStatus().catch(() => null),
+        getSyncConfig().catch(() => null),
       ]);
       const theme = normalizeTheme(loadedSettings.theme);
       document.documentElement.setAttribute("data-theme", theme);
@@ -358,6 +466,8 @@ export const useHareadStore = create<HareadState>((set, get) => ({
         theme,
         aiPresets,
         customFonts,
+        authStatus,
+        syncConfigView,
         loading: false,
       });
     } catch {

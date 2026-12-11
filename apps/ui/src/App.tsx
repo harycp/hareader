@@ -6,31 +6,35 @@ import {
   BarChart3,
   Check,
   ChevronDown,
+  Clock,
   Cloud,
   Coffee,
   Command,
   FilePlus2,
   Heart,
   Highlighter,
-  Library,
   LayoutGrid,
   LayoutList,
+  Library,
   List,
   Moon,
-  PanelLeft,
   Package,
+  PanelLeft,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sun,
   Trash2,
-  Clock,
   Upload,
   X,
 } from "lucide-react";
+import { CloudSyncWorkspace } from "./components/cloud/CloudSyncWorkspace";
 import { CommandPalette } from "./components/command/CommandPalette";
 import { BookCard } from "./components/library/BookCard";
+import { BookMetadataModal } from "./components/library/BookMetadataModal";
 import { NotesWorkspace } from "./components/library/NotesWorkspace";
+import { SendToKindleModal } from "./components/library/SendToKindleModal";
 import { SettingsPanel } from "./components/library/SettingsPanel";
 import { StatsDashboard } from "./components/library/StatsDashboard";
 import { ReaderWorkspace } from "./components/reader/ReaderWorkspace";
@@ -41,6 +45,8 @@ import {
   importBookHdzPath,
   inspectBookHdzPath,
   isTauriRuntime,
+  onAuthUpdated,
+  onSyncUpdated,
   pickAndInspectHdz,
 } from "./lib/tauri";
 import {
@@ -153,6 +159,7 @@ function useOutsideClose(
     };
   }, [ref, open, onClose]);
 }
+
 export function App() {
   const theme = useHareadStore((s) => s.theme);
   const settings = useHareadStore((s) => s.settings);
@@ -175,6 +182,10 @@ export function App() {
   const activeTabId = useHareadStore((s) => s.activeTabId);
   const importing = useHareadStore((s) => s.importing);
   const statusMessage = useHareadStore((s) => s.statusMessage);
+  const syncConfigView = useHareadStore((s) => s.syncConfigView);
+  const syncing = useHareadStore((s) => s.syncing);
+  const metadataModalBook = useHareadStore((s) => s.metadataModalBook);
+  const kindleModalBook = useHareadStore((s) => s.kindleModalBook);
 
   const bootstrap = useHareadStore((s) => s.bootstrap);
   const cycleTheme = useHareadStore((s) => s.cycleTheme);
@@ -194,6 +205,12 @@ export function App() {
   const setSearchQuery = useHareadStore((s) => s.setSearchQuery);
   const setActiveTab = useHareadStore((s) => s.setActiveTab);
   const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
+  const setAuthStatus = useHareadStore((s) => s.setAuthStatus);
+  const handleSyncEvent = useHareadStore((s) => s.handleSyncEvent);
+  const runSyncNow = useHareadStore((s) => s.runSyncNow);
+  const setMetadataModalBook = useHareadStore((s) => s.setMetadataModalBook);
+  const setKindleModalBook = useHareadStore((s) => s.setKindleModalBook);
+  const applyUpdatedBook = useHareadStore((s) => s.applyUpdatedBook);
   const importViaDialog = useHareadStore((s) => s.importViaDialog);
   const importPaths = useHareadStore((s) => s.importPaths);
   const openBookInTab = useHareadStore((s) => s.openBookInTab);
@@ -301,6 +318,37 @@ export function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  // Listen for background sync & deep-link auth events emitted by the desktop host
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlistenSync: (() => void) | null = null;
+    let unlistenAuth: (() => void) | null = null;
+
+    void onSyncUpdated((payload) => {
+      if (!disposed) void handleSyncEvent(payload);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenSync = fn;
+    });
+
+    void onAuthUpdated((status) => {
+      if (!disposed) {
+        setAuthStatus(status);
+        setStatusMessage("Sesi akun haread Cloud berhasil diperbarui.");
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenAuth = fn;
+    });
+
+    return () => {
+      disposed = true;
+      unlistenSync?.();
+      unlistenAuth?.();
+    };
+  }, [handleSyncEvent, setAuthStatus, setStatusMessage]);
+
   // Native OS Drag-and-Drop file import via Tauri v2 Webview events
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -400,9 +448,13 @@ export function App() {
         case "opened":
           return (y.last_opened_at ?? "").localeCompare(x.last_opened_at ?? "");
         case "title":
-          return x.title.localeCompare(y.title, undefined, { sensitivity: "base" });
+          return x.title.localeCompare(y.title, undefined, {
+            sensitivity: "base",
+          });
         case "author":
-          return x.author.localeCompare(y.author, undefined, { sensitivity: "base" });
+          return x.author.localeCompare(y.author, undefined, {
+            sensitivity: "base",
+          });
         case "progress":
           return (
             (progressByBookId[y.id]?.percentage ?? 0) -
@@ -413,7 +465,14 @@ export function App() {
       }
     });
     return sorted;
-  }, [baseBooks, activeNav, activeShelfId, statusFilter, sortBy, progressByBookId]);
+  }, [
+    baseBooks,
+    activeNav,
+    activeShelfId,
+    statusFilter,
+    sortBy,
+    progressByBookId,
+  ]);
 
   const protocolOrigin = appInfo?.protocol_origin ?? "http://haread.localhost";
 
@@ -482,11 +541,22 @@ export function App() {
     activeNav === "trash" ||
     Boolean(activeShelfId);
 
-
   const isLibraryView = !activeBookTab;
   const showGridChrome = isLibraryView && isBookGridRoute;
   const ThemeIcon =
     theme === "obsidian_dark" ? Moon : theme === "paper_light" ? Sun : Coffee;
+
+  const syncCfg = syncConfigView?.config;
+  const syncActive = Boolean(syncCfg && syncCfg.provider !== "none");
+  const syncDotColor = !syncActive
+    ? null
+    : syncCfg?.needs_reauth
+      ? "var(--hr-amber)"
+      : syncCfg?.last_error
+        ? "var(--hr-red)"
+        : syncCfg?.last_sync_at
+          ? "var(--hr-green)"
+          : "var(--hr-text-muted)";
 
   const emptyTitle =
     activeNav === "trash"
@@ -528,6 +598,8 @@ export function App() {
       onToggleFinished={(id, done) =>
         void setBookReadStatus(id, done ? "unread" : "finished")
       }
+      onEditMetadata={(b) => setMetadataModalBook(b)}
+      onSendToKindle={(b) => setKindleModalBook(b)}
       onExportHdz={(id) => void exportHdzPackage(id)}
       onMoveToTrash={(id) => void moveToTrash(id)}
       onRestore={(id) => void restoreFromTrash(id)}
@@ -734,6 +806,36 @@ export function App() {
 
           <button
             type="button"
+            disabled={syncing}
+            onClick={() => {
+              if (!syncActive) {
+                setActiveTab("library");
+                setActiveNav("sync");
+              } else {
+                void runSyncNow();
+              }
+            }}
+            title={
+              syncActive
+                ? syncCfg?.last_sync_status || "Sinkronkan sekarang"
+                : "Atur Cloud & Sinkronisasi"
+            }
+            className="hr-icon-btn relative"
+            style={{ width: 38, height: 38 }}
+          >
+            <RefreshCw
+              className={`h-[18px] w-[18px] ${syncing ? "animate-spin" : ""}`}
+            />
+            {syncDotColor && (
+              <span
+                className="absolute right-2 bottom-2 h-2 w-2 rounded-full"
+                style={{ backgroundColor: syncDotColor }}
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setCommandPaletteOpen(true)}
             title="Palet perintah (Ctrl+K)"
             className="hr-icon-btn"
@@ -770,7 +872,8 @@ export function App() {
               style={{
                 borderRadius: "0 999px 999px 0",
                 padding: "0 10px 0 8px",
-                borderLeft: "1px solid color-mix(in srgb, var(--hr-accent-fg) 25%, transparent)",
+                borderLeft:
+                  "1px solid color-mix(in srgb, var(--hr-accent-fg) 25%, transparent)",
               }}
             >
               <ChevronDown className="h-4 w-4" />
@@ -830,7 +933,7 @@ export function App() {
                       <span className="flex-1 truncate">{item.label}</span>
                       {item.id === "trash" && deletedBooks.length > 0 && (
                         <span
-                          className="text-xs"
+                          className="text-xs tabular-nums"
                           style={{ color: "var(--hr-text-faint)" }}
                         >
                           {deletedBooks.length}
@@ -965,58 +1068,7 @@ export function App() {
                 />
               </div>
             ) : activeNav === "sync" && !activeShelfId ? (
-              <div className="flex-1 overflow-y-auto p-6">
-                <div className="mx-auto max-w-2xl space-y-3 pt-4">
-                  <h1 className="text-xl font-semibold">Cloud & Sinkronisasi</h1>
-                  <p
-                    className="text-sm leading-relaxed"
-                    style={{ color: "var(--hr-text-muted)" }}
-                  >
-                    Perpustakaan Anda saat ini tersimpan sepenuhnya di perangkat
-                    ini. Sinkronisasi akan menjaga progres, sorotan, dan
-                    bookmark tetap sama di semua perangkat.
-                  </p>
-                  {[
-                    {
-                      title: "Sinkronisasi antar perangkat",
-                      desc: "Progres baca, sorotan, catatan, dan bookmark.",
-                    },
-                    {
-                      title: "Cadangan di penyimpanan awan",
-                      desc: "Simpan berkas buku Anda di penyimpanan pilihan sendiri.",
-                    },
-                    {
-                      title: "Kirim ke e-reader",
-                      desc: "Kirim buku ke perangkat baca Anda lewat surel.",
-                    },
-                  ].map((card) => (
-                    <div
-                      key={card.title}
-                      className="flex items-center justify-between gap-4 rounded-xl px-5 py-4"
-                      style={{ backgroundColor: "var(--hr-surface)" }}
-                    >
-                      <div>
-                        <div className="text-sm font-medium">{card.title}</div>
-                        <div
-                          className="mt-0.5 text-xs"
-                          style={{ color: "var(--hr-text-muted)" }}
-                        >
-                          {card.desc}
-                        </div>
-                      </div>
-                      <span
-                        className="shrink-0 rounded-full px-3 py-1 text-[11px]"
-                        style={{
-                          backgroundColor: "var(--hr-selected)",
-                          color: "var(--hr-text-muted)",
-                        }}
-                      >
-                        Segera hadir
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <CloudSyncWorkspace />
             ) : activeNav === "settings" && !activeShelfId ? (
               <div className="flex-1 overflow-y-auto p-6">
                 <SettingsPanel
@@ -1104,7 +1156,7 @@ export function App() {
                   style={{ opacity: viewMode === "grid" ? 1 : 0.35 }}
                 />
                 <span
-                  className="text-[13px]"
+                  className="text-[13px] tabular-nums"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
                   Total {displayedBooks.length} buku
@@ -1136,7 +1188,11 @@ export function App() {
                 <div className="flex items-center gap-0.5">
                   {(
                     [
-                      { id: "grid", title: "Tampilan sampul", Icon: LayoutGrid },
+                      {
+                        id: "grid",
+                        title: "Tampilan sampul",
+                        Icon: LayoutGrid,
+                      },
                       { id: "card", title: "Tampilan kartu", Icon: LayoutList },
                       { id: "list", title: "Tampilan daftar", Icon: List },
                     ] as const
@@ -1257,6 +1313,24 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {metadataModalBook && (
+        <BookMetadataModal
+          book={metadataModalBook}
+          protocolOrigin={protocolOrigin}
+          onClose={() => setMetadataModalBook(null)}
+          onSaved={(updated) => applyUpdatedBook(updated)}
+          onStatus={(msg) => setStatusMessage(msg)}
+        />
+      )}
+
+      {kindleModalBook && (
+        <SendToKindleModal
+          book={kindleModalBook}
+          protocolOrigin={protocolOrigin}
+          onClose={() => setKindleModalBook(null)}
+        />
       )}
 
       <CommandPalette

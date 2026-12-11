@@ -94,7 +94,7 @@ impl StorageEngine {
     }
 
     /// Restores a snapshot atomically into the live SQLite connection via SQLite's online Backup API.
-    /// Automatically creates a pre-restore safety snapshot first.
+    /// Runs `PRAGMA integrity_check` before swapping and creates a pre-restore safety snapshot first.
     pub fn restore_snapshot(&self, file_name: &str) -> HareadResult<()> {
         validate_safe_filename(file_name)?;
         let zip_path = self.vault().snapshots_dir().join(file_name);
@@ -187,7 +187,7 @@ impl StorageEngine {
         Ok(fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0))
     }
 
-    /// Restores a full vault backup ZIP with strict path-traversal guards and online DB restoration.
+    /// Restores a full vault backup ZIP with strict path-traversal guards, integrity check, and online DB restoration.
     pub fn restore_full_vault_backup(&self, source_path: &Path) -> HareadResult<()> {
         let f = File::open(source_path)?;
         let mut archive = ZipArchive::new(f)
@@ -266,6 +266,18 @@ impl StorageEngine {
     fn replace_live_db_from_file(&self, source_db: &Path) -> HareadResult<()> {
         let src_conn = Connection::open(source_db)
             .map_err(|e| HareadError::StorageError(format!("Gagal membuka snapshot DB: {e}")))?;
+
+        let integrity: String = src_conn
+            .query_row("PRAGMA integrity_check;", [], |r| r.get(0))
+            .map_err(|e| {
+                HareadError::StorageError(format!("Pemeriksaan integritas DB gagal: {e}"))
+            })?;
+        if !integrity.eq_ignore_ascii_case("ok") {
+            return Err(HareadError::ParseError(format!(
+                "Database cadangan gagal pemeriksaan integritas: {integrity}"
+            )));
+        }
+
         let mut dst_conn = self.lock_conn()?;
         {
             let backup = Backup::new(&src_conn, &mut dst_conn).map_err(|e| {

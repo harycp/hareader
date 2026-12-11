@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
+  FileEdit,
   Folder,
   Heart,
   MoreHorizontal,
   Package,
   Pin,
   RotateCcw,
+  Send,
   Trash2,
 } from "lucide-react";
 import {
@@ -29,6 +31,8 @@ interface BookCardProps {
   onToggleFavorite: (book: Book) => void;
   onTogglePinned: (book: Book) => void;
   onToggleFinished?: (bookId: string, currentlyFinished: boolean) => void;
+  onEditMetadata?: (book: Book) => void;
+  onSendToKindle?: (book: Book) => void;
   onExportHdz?: (bookId: string) => void;
   onMoveToTrash: (bookId: string) => void;
   onRestore?: (bookId: string) => void;
@@ -71,6 +75,8 @@ export function BookCard({
   onToggleFavorite,
   onTogglePinned,
   onToggleFinished,
+  onEditMetadata,
+  onSendToKindle,
   onExportHdz,
   onMoveToTrash,
   onRestore,
@@ -139,6 +145,26 @@ export function BookCard({
                 label: isFinished ? "Tandai Belum Dibaca" : "Tandai Selesai",
                 icon: <CheckCircle2 className="h-4 w-4" />,
                 onSelect: () => onToggleFinished(book.id, isFinished),
+              },
+            ]
+          : []),
+        ...(onEditMetadata
+          ? [
+              {
+                key: "metadata",
+                label: "Edit Metadata & Sampul",
+                icon: <FileEdit className="h-4 w-4" />,
+                onSelect: () => onEditMetadata(book),
+              },
+            ]
+          : []),
+        ...(onSendToKindle
+          ? [
+              {
+                key: "kindle",
+                label: "Kirim ke Kindle",
+                icon: <Send className="h-4 w-4" />,
+                onSelect: () => onSendToKindle(book),
               },
             ]
           : []),
